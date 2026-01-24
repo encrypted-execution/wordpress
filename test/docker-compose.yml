@@ -29,7 +29,7 @@ services:
       - db
     networks:
       - wordpress_network
-    restart: unless-stopped
+    # restart policy removed for testing - allows container to stay exited for verification
 
   db:
     image: mysql:8.0

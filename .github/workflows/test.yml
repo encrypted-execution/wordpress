@@ -1,0 +1,53 @@
+name: Test WordPress
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - upgrade-to-php8.5
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: 'bash -Eeuo pipefail {0}'
+
+jobs:
+  test-wordpress:
+    name: Test WordPress Encrypted-Execution
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build WordPress PHP Base Image
+        run: |
+          cd wordpress-php-base
+          docker build -t ghcr.io/encrypted-execution/wordpress-php8.5-apache:latest .
+
+      - name: Build WordPress Image
+        run: |
+          cd latest/php8.5/apache
+          docker build -t test-wordpress:latest .
+
+      - name: Run WordPress Tests
+        run: |
+          cd test
+          ./test-wordpress.sh
+
+      - name: Show logs on failure
+        if: failure()
+        run: |
+          cd test
+          docker compose logs wordpress || true
+          docker compose logs db || true
+
+      - name: Cleanup
+        if: always()
+        run: |
+          cd test
+          docker compose down -v || true

@@ -57,6 +57,10 @@ for version; do
 				cp -a cli-entrypoint.sh "$dir/docker-entrypoint.sh"
 			else
 				cp -a docker-entrypoint.sh wp-config-docker.php "$dir/"
+				# Copy transform script for encrypted-execution PHP scrambling
+				if [ -f transform-php-file.php ]; then
+					cp -a transform-php-file.php "$dir/"
+				fi
 			fi
 		done
 	done

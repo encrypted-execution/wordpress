@@ -128,7 +128,7 @@ test_auto_populate() {
     docker compose down -v >/dev/null 2>&1 || true
 
     # Set SCRAMBLE_ON_START=false for this test
-    sed -i.bak 's/SCRAMBLE_ON_START: "true"/SCRAMBLE_ON_START: "false"/' docker compose.yml
+    sed -i.bak 's/SCRAMBLE_ON_START: "true"/SCRAMBLE_ON_START: "false"/' docker-compose.yml
 
     # Start containers (this will create an empty wordpress_data volume)
     log_info "Starting containers with empty /wordpress volume..."
@@ -212,7 +212,7 @@ test_non_scrambled_mode() {
     log_info "========================================="
 
     # Set SCRAMBLE_ON_START=false
-    sed -i.bak 's/SCRAMBLE_ON_START: "true"/SCRAMBLE_ON_START: "false"/' docker compose.yml
+    sed -i.bak 's/SCRAMBLE_ON_START: "true"/SCRAMBLE_ON_START: "false"/' docker-compose.yml
 
     # Start containers
     log_info "Starting containers in non-scrambled mode..."
@@ -273,7 +273,7 @@ test_scrambled_mode() {
     log_info "========================================="
 
     # Set SCRAMBLE_ON_START=true
-    sed -i.bak 's/SCRAMBLE_ON_START: "false"/SCRAMBLE_ON_START: "true"/' docker compose.yml
+    sed -i.bak 's/SCRAMBLE_ON_START: "false"/SCRAMBLE_ON_START: "true"/' docker-compose.yml
 
     # Start containers
     log_info "Starting containers in scrambled mode..."

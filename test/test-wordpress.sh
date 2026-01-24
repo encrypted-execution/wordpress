@@ -316,12 +316,12 @@ test_scrambled_mode() {
         test_fail "No PHP files found in /wordpress"
     fi
 
-    # Check if dictionary exists and files are scrambled
-    log_info "Checking for scrambling dictionary..."
+    # Check if dictionary exists - REQUIRED when scrambling is enabled
+    log_info "Checking for scrambling dictionary (REQUIRED for scrambled mode)..."
     local dict_exists=$(docker exec test-wordpress-1 bash -c "[ -f /var/lib/encrypted-execution/token-map.json ] && echo 'yes' || echo 'no'")
 
     if [ "$dict_exists" = "yes" ]; then
-        test_pass "Scrambling dictionary found"
+        test_pass "Scrambling dictionary found (REQUIRED)"
 
         # Verify multiple PHP files are scrambled
         log_info "Verifying PHP files were scrambled..."
@@ -383,8 +383,29 @@ test_scrambled_mode() {
         log_info "Sample of scrambled content (first 10 lines of index.php):"
         docker exec test-wordpress-1 bash -c "head -10 /var/www/html/index.php" 2>/dev/null || true
     else
-        log_warning "Scrambling dictionary not found - files copied but not scrambled"
-        test_pass "Files deep-copied (scrambling skipped without dictionary)"
+        # This is a CRITICAL FAILURE - scrambling enabled but dictionary missing
+        test_fail "CRITICAL: Scrambling dictionary NOT found at /var/lib/encrypted-execution/token-map.json"
+        test_fail "CRITICAL: SCRAMBLE_ON_START=true but scrambling cannot proceed"
+        test_fail "CRITICAL: This is a security requirement failure"
+        log_error "Container should have failed to start - this is a critical security issue"
+
+        # Check if container logs show the error
+        local logs=$(docker compose logs wordpress 2>&1)
+        if echo "$logs" | grep -qi "dictionary file not found\|cannot proceed without"; then
+            test_pass "Container correctly logged dictionary missing error"
+        else
+            test_fail "Container did not log dictionary missing error"
+        fi
+
+        # The container should have exited with error
+        local container_status=$(docker inspect test-wordpress-1 --format='{{.State.Status}}' 2>/dev/null || echo "unknown")
+        if [ "$container_status" = "exited" ]; then
+            test_pass "Container correctly exited due to missing dictionary"
+        else
+            test_fail "Container is still running despite missing dictionary - SECURITY ISSUE"
+        fi
+
+        return 1
     fi
 
     # Test WordPress response with scrambled code

@@ -28,7 +28,8 @@ The `test-wordpress.sh` script provides comprehensive testing for both scrambled
 - ✓ `/var/www/html` is a directory (not symlink)
 - ✓ PHP files exist in `/var/www/html`
 - ✓ Original files in `/wordpress` remain intact
-- ✓ Files are scrambled if dictionary exists (gracefully skips if not)
+- ✓ **CRITICAL: Dictionary MUST exist - container fails if missing**
+- ✓ **CRITICAL: Container exits with error if scrambling dictionary not found**
 - ✓ Multiple PHP files verified as scrambled (index.php, wp-load.php, core files)
 - ✓ Byte-level differences confirmed via checksums
 - ✓ Scrambled files are syntactically valid PHP

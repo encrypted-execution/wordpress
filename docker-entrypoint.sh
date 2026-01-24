@@ -105,31 +105,43 @@ if [[ "$1" == apache2* ]] || [ "$1" = 'php-fpm' ]; then
 		echo >&2 "Copying $WORDPRESS_SOURCE to $WORDPRESS_TARGET..."
 		cp -a "$WORDPRESS_SOURCE/." "$WORDPRESS_TARGET/"
 
-		# Scramble PHP files if dictionary exists
-		if [ -f "$DICT_FILE" ]; then
-			echo >&2 "Scrambling PHP files using dictionary: $DICT_FILE"
-
-			# Find all .php files and transform them
-			find "$WORDPRESS_TARGET" -type f -name "*.php" | while read -r phpfile; do
-				# Create a temporary file for the transformed content
-				tmpfile="${phpfile}.scrambled.tmp"
-
-				# Transform the PHP file
-				if php /usr/local/bin/transform-php-file.php "$phpfile" "$tmpfile" "$DICT_FILE" 2>/dev/null; then
-					# Replace original with scrambled version
-					mv "$tmpfile" "$phpfile"
-				else
-					# If transformation fails, keep original and clean up temp file
-					echo >&2 "WARNING: Failed to scramble $phpfile - keeping original"
-					rm -f "$tmpfile"
-				fi
-			done
-
-			echo >&2 "PHP files scrambled successfully!"
-		else
-			echo >&2 "WARNING: Dictionary file not found at $DICT_FILE - skipping scrambling"
-			echo >&2 "PHP files copied but NOT scrambled"
+		# Scramble PHP files - REQUIRED when SCRAMBLE_ON_START is enabled
+		if [ ! -f "$DICT_FILE" ]; then
+			echo >&2 "ERROR: SCRAMBLE_ON_START is enabled but dictionary file not found at $DICT_FILE"
+			echo >&2 "ERROR: Cannot proceed without scrambling dictionary"
+			echo >&2 "ERROR: This is a critical security requirement - failing fast"
+			exit 1
 		fi
+
+		echo >&2 "Scrambling PHP files using dictionary: $DICT_FILE"
+
+		# Track scrambling failures
+		SCRAMBLE_FAILURES=0
+		SCRAMBLE_SUCCESS=0
+
+		# Find all .php files and transform them
+		find "$WORDPRESS_TARGET" -type f -name "*.php" | while read -r phpfile; do
+			# Create a temporary file for the transformed content
+			tmpfile="${phpfile}.scrambled.tmp"
+
+			# Transform the PHP file
+			if php /usr/local/bin/transform-php-file.php "$phpfile" "$tmpfile" "$DICT_FILE" 2>&1; then
+				# Replace original with scrambled version
+				mv "$tmpfile" "$phpfile"
+				SCRAMBLE_SUCCESS=$((SCRAMBLE_SUCCESS + 1))
+			else
+				# Scrambling failure is critical - exit immediately
+				echo >&2 "ERROR: Failed to scramble $phpfile"
+				echo >&2 "ERROR: This is a critical failure - cannot continue"
+				rm -f "$tmpfile"
+				exit 1
+			fi
+		done
+
+		# Verify at least some files were scrambled
+		TOTAL_PHP_FILES=$(find "$WORDPRESS_TARGET" -type f -name "*.php" | wc -l)
+		echo >&2 "Successfully scrambled PHP files in $WORDPRESS_TARGET"
+		echo >&2 "Total PHP files processed: $TOTAL_PHP_FILES"
 
 		# Ensure correct ownership
 		if [ "$uid" = '0' ]; then

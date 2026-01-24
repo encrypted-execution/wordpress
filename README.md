@@ -241,6 +241,13 @@ docker run -d \
 - Performance impact is minimal
 - Switch between modes by changing `SCRAMBLE_ON_START` value and restarting the container
 
+**⚠️ CRITICAL SECURITY REQUIREMENT:**
+- When `SCRAMBLE_ON_START=true`, the scrambling dictionary (`/var/lib/encrypted-execution/token-map.json`) **MUST** exist
+- If the dictionary is missing, the container will **FAIL TO START** with an error
+- This is a fail-fast security mechanism to prevent running unscrambled code when scrambling is expected
+- The container logs will show: `ERROR: SCRAMBLE_ON_START is enabled but dictionary file not found`
+- **This is intentional** - if you expect scrambling but it's not happening, that's a critical security failure
+
 ## Architecture
 
 This image uses a layered architecture:

@@ -74,6 +74,8 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
             type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix={{branch}}-,format=short
+            type=sha,format=long
 
       - name: Build and push WordPress Image
         uses: docker/build-push-action@v5
@@ -82,8 +84,12 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:buildcache
-          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:buildcache,mode=max
+          cache-from: |
+            type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-${{ github.sha }}
+            type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-latest
+          cache-to: |
+            type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-${{ github.sha }},mode=max
+            type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-latest,mode=max
           platforms: linux/amd64
 
       - name: Verify published image
@@ -91,3 +97,15 @@ jobs:
           docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
           docker run --rm ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest php -v
           docker run --rm ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest php -m | grep -E "(mysqli|gd|intl|bcmath|exif|zip)"
+
+      - name: Display published versions
+        run: |
+          echo "✅ Successfully published image with following tags:"
+          echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest"
+          echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:main"
+          echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:main-$(git rev-parse --short HEAD)"
+          echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:sha-$(git rev-parse HEAD)"
+          echo ""
+          echo "📦 Build cache stored as:"
+          echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-${{ github.sha }}"
+          echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-latest"

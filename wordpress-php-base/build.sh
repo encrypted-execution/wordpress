@@ -5,7 +5,7 @@
 
 set -euo pipefail
 
-IMAGE_NAME="${IMAGE_NAME:-ghcr.io/encrypted-execution/wordpress-php8.5-apache}"
+IMAGE_NAME="${IMAGE_NAME:-ghcr.io/encrypted-execution/encrypted-wordpress-php8.5-apache}"
 TAG="${TAG:-latest}"
 
 echo "Building WordPress-enabled Encrypted-Execution PHP 8.5..."

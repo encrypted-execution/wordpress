@@ -31,7 +31,7 @@ This WordPress image uses [Encrypted-Execution PHP](https://github.com/encrypted
 ### Basic Usage (Non-Scrambled Mode)
 
 ```bash
-docker pull ghcr.io/encrypted-execution/wordpress:latest
+docker pull ghcr.io/encrypted-execution/encrypted-wordpress:latest
 
 docker run -d \
   -p 8080:80 \
@@ -40,7 +40,7 @@ docker run -d \
   -e WORDPRESS_DB_USER=wordpress \
   -e WORDPRESS_DB_PASSWORD=password \
   -e WORDPRESS_DB_NAME=wordpress \
-  ghcr.io/encrypted-execution/wordpress:latest
+  ghcr.io/encrypted-execution/encrypted-wordpress:latest
 ```
 
 ### With MySQL Database
@@ -69,7 +69,7 @@ docker run -d \
   -e WORDPRESS_DB_USER=wordpress \
   -e WORDPRESS_DB_PASSWORD=password \
   -e WORDPRESS_DB_NAME=wordpress \
-  ghcr.io/encrypted-execution/wordpress:latest
+  ghcr.io/encrypted-execution/encrypted-wordpress:latest
 ```
 
 Visit http://localhost:8080 to complete WordPress installation.
@@ -102,7 +102,7 @@ docker run -d \
   -e WORDPRESS_DB_PASSWORD=password \
   -e WORDPRESS_DB_NAME=wordpress \
   -v wordpress-files:/wordpress \
-  ghcr.io/encrypted-execution/wordpress:latest
+  ghcr.io/encrypted-execution/encrypted-wordpress:latest
 
 # Or using a host directory
 mkdir -p ./wordpress-data
@@ -116,7 +116,7 @@ docker run -d \
   -e WORDPRESS_DB_PASSWORD=password \
   -e WORDPRESS_DB_NAME=wordpress \
   -v ./wordpress-data:/wordpress \
-  ghcr.io/encrypted-execution/wordpress:latest
+  ghcr.io/encrypted-execution/encrypted-wordpress:latest
 ```
 
 **What happens on first startup:**
@@ -140,7 +140,7 @@ docker run -d \
   -e WORDPRESS_DB_PASSWORD=password \
   -e WORDPRESS_DB_NAME=wordpress \
   -v /path/to/your/wordpress:/wordpress \
-  ghcr.io/encrypted-execution/wordpress:latest
+  ghcr.io/encrypted-execution/encrypted-wordpress:latest
 ```
 
 ### Mount Specific Directories
@@ -160,7 +160,7 @@ docker run -d \
   -v wordpress-plugins:/wordpress/wp-content/plugins \
   -v wordpress-themes:/wordpress/wp-content/themes \
   -v wordpress-uploads:/wordpress/wp-content/uploads \
-  ghcr.io/encrypted-execution/wordpress:latest
+  ghcr.io/encrypted-execution/encrypted-wordpress:latest
 ```
 
 ### Complete Production Example with Persistent Storage
@@ -195,7 +195,7 @@ docker run -d \
   -e WORDPRESS_DB_PASSWORD=password \
   -e WORDPRESS_DB_NAME=wordpress \
   -v wordpress-files:/wordpress \
-  ghcr.io/encrypted-execution/wordpress:latest
+  ghcr.io/encrypted-execution/encrypted-wordpress:latest
 ```
 
 ## Encryption Modes
@@ -213,7 +213,7 @@ docker run -d \
   -e WORDPRESS_DB_PASSWORD=password \
   -e WORDPRESS_DB_NAME=wordpress \
   -v wordpress-files:/wordpress \
-  ghcr.io/encrypted-execution/wordpress:latest
+  ghcr.io/encrypted-execution/encrypted-wordpress:latest
 ```
 
 ### Scrambled Mode
@@ -229,7 +229,7 @@ docker run -d \
   -e WORDPRESS_DB_PASSWORD=password \
   -e WORDPRESS_DB_NAME=wordpress \
   -v wordpress-files:/wordpress \
-  ghcr.io/encrypted-execution/wordpress:latest
+  ghcr.io/encrypted-execution/encrypted-wordpress:latest
 ```
 
 **Important Notes:**
@@ -272,7 +272,7 @@ cd wordpress-php-base
 ./build.sh
 
 # Or manually:
-docker build -t ghcr.io/encrypted-execution/wordpress-php8.5-apache:latest .
+docker build -t ghcr.io/encrypted-execution/encrypted-wordpress-php8.5-apache:latest .
 ```
 
 ### Build WordPress Image
@@ -298,11 +298,9 @@ docker compose up
 ### Example docker-compose.yml
 
 ```yaml
-version: '3.8'
-
 services:
   wordpress:
-    image: ghcr.io/encrypted-execution/wordpress:latest
+    image: ghcr.io/encrypted-execution/encrypted-wordpress:latest
     ports:
       - "8080:80"
     environment:

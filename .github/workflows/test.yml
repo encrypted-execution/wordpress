@@ -27,7 +27,7 @@ jobs:
       - name: Build WordPress PHP Base Image
         run: |
           cd wordpress-php-base
-          docker build -t ghcr.io/encrypted-execution/wordpress-php8.5-apache:latest .
+          docker build -t ghcr.io/encrypted-execution/encrypted-wordpress-php8.5-apache:latest .
 
       - name: Build WordPress Image
         run: |

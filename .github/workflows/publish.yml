@@ -10,8 +10,8 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME_BASE: ${{ github.repository_owner }}/wordpress-php8.5-apache
-  IMAGE_NAME_WORDPRESS: ${{ github.repository_owner }}/wordpress
+  IMAGE_NAME_BASE: ${{ github.repository_owner }}/encrypted-wordpress-php8.5-apache
+  IMAGE_NAME_WORDPRESS: ${{ github.repository_owner }}/encrypted-wordpress
 
 jobs:
   publish-wordpress-php-base:
@@ -138,7 +138,7 @@ jobs:
           sed -i.bak 's|build:|#build:|' docker-compose.yml
           sed -i 's|context: ../latest/php8.5/apache|#context: ../latest/php8.5/apache|' docker-compose.yml
           sed -i 's|dockerfile: Dockerfile|#dockerfile: Dockerfile|' docker-compose.yml
-          sed -i 's|# image: ghcr.io/encrypted-execution/wordpress:latest|image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_WORDPRESS }}:latest|' docker-compose.yml
+          sed -i 's|# image: ghcr.io/encrypted-execution/encrypted-wordpress:latest|image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_WORDPRESS }}:latest|' docker-compose.yml
 
       - name: Run tests against published image
         run: |

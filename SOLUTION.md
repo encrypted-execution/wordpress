@@ -52,7 +52,7 @@ This approach maintains separation of concerns:
 **File:** `Dockerfile.template`
 
 **Changes:**
-- Non-Alpine variants now use `ghcr.io/encrypted-execution/wordpress-php8.5-apache:latest`
+- Non-Alpine variants now use `ghcr.io/encrypted-execution/encrypted-wordpress-php8.5-apache:latest`
 - Removed PHP extension installation for non-Alpine (extensions now in base)
 - Fixed `docker-php-ext-enable opcache` issue (helper scripts not available)
 - Alpine variants still use official PHP images (not yet encrypted)
@@ -70,7 +70,7 @@ This approach maintains separation of concerns:
 ### Extensions Verified ✅
 
 ```bash
-$ docker run --rm ghcr.io/encrypted-execution/wordpress-php8.5-apache:latest php -m | grep -E "(mysqli|gd|intl|bcmath|exif|zip|imagick)"
+$ docker run --rm ghcr.io/encrypted-execution/encrypted-wordpress-php8.5-apache:latest php -m | grep -E "(mysqli|gd|intl|bcmath|exif|zip|imagick)"
 
 bcmath
 exif
@@ -103,7 +103,7 @@ cd wordpress-php-base
 ./build.sh
 
 # Or manually:
-docker build -t ghcr.io/encrypted-execution/wordpress-php8.5-apache:latest .
+docker build -t ghcr.io/encrypted-execution/encrypted-wordpress-php8.5-apache:latest .
 ```
 
 ### Building WordPress Image
@@ -176,8 +176,8 @@ wordpress/
 
 ```bash
 cd wordpress-php-base
-docker build -t ghcr.io/encrypted-execution/wordpress-php8.5-apache:latest .
-docker push ghcr.io/encrypted-execution/wordpress-php8.5-apache:latest
+docker build -t ghcr.io/encrypted-execution/encrypted-wordpress-php8.5-apache:latest .
+docker push ghcr.io/encrypted-execution/encrypted-wordpress-php8.5-apache:latest
 ```
 
 ### WordPress Image

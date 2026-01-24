@@ -4,7 +4,7 @@
 # PLEASE DO NOT EDIT IT DIRECTLY.
 #
 
-FROM ghcr.io/encrypted-execution/wordpress-php8.5-apache:latest
+FROM ghcr.io/encrypted-execution/encrypted-wordpress-php8.5-apache:latest
 
 # persistent dependencies
 RUN set -eux; \

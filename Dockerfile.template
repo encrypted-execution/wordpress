@@ -5,7 +5,7 @@
 {{ if is_alpine then ( -}}
 FROM php:{{ env.phpVersion }}-{{ env.variant }}
 {{ ) else ( -}}
-FROM ghcr.io/encrypted-execution/wordpress-php{{ env.phpVersion }}-{{ env.variant }}:latest
+FROM ghcr.io/encrypted-execution/encrypted-wordpress-php{{ env.phpVersion }}-{{ env.variant }}:latest
 {{ ) end -}}
 
 {{ if env.version != "cli" then ( -}}

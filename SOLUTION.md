@@ -212,3 +212,109 @@ After publishing the base image, WordPress images will automatically pull it whe
 - WordPress repository: `/Users/archisgore/github/encrypted-execution/wordpress`
 - Branch: `upgrade-to-php8.5`
 - WordPress requirements: https://make.wordpress.org/hosting/handbook/handbook/server-environment/#php-extensions
+
+## WordPress Mount Point Architecture (Updated)
+
+### New Mount Point: `/wordpress`
+
+As of the latest update, WordPress files are now mounted at `/wordpress` instead of `/var/www/html`. This change provides better separation between user-managed files and the Apache document root.
+
+### How It Works
+
+The container handles the relationship between `/wordpress` (mount point) and `/var/www/html` (Apache document root) based on the `SCRAMBLE_ON_START` environment variable:
+
+#### Non-Scrambled Mode (`SCRAMBLE_ON_START=false`)
+
+- **Behavior**: Creates a symlink from `/var/www/html` to `/wordpress`
+- **Benefits**:
+  - No file duplication
+  - Changes to mounted files immediately reflected
+  - Minimal disk space usage
+  - Fast startup time
+- **Use Case**: Development, testing, or when encryption is not needed
+
+#### Scrambled Mode (`SCRAMBLE_ON_START=true`)
+
+- **Behavior**: Deep-copies files from `/wordpress` to `/var/www/html` and scrambles all PHP files
+- **Benefits**:
+  - Original files in `/wordpress` remain untouched and readable
+  - Scrambled execution without modifying user's source code
+  - Easy to diff and inspect original vs scrambled files
+  - Safe rollback to non-scrambled mode
+- **Use Case**: Production deployments requiring source code protection
+
+### Implementation Details
+
+**Entrypoint Script (`docker-entrypoint.sh`)**:
+1. Checks if `/wordpress` directory exists
+2. If empty, auto-populates from `/usr/src/wordpress`
+3. Based on `SCRAMBLE_ON_START`:
+   - `false`: Creates symlink `/var/www/html` → `/wordpress`
+   - `true`: Deep-copies `/wordpress` → `/var/www/html`, then scrambles PHP files
+
+**Scrambling Process**:
+- Uses `transform-php-file.php` script to transform PHP source files
+- Reads dictionary from `/var/lib/encrypted-execution/token-map.json`
+- Replaces PHP keywords with scrambled equivalents
+- If dictionary not found, gracefully skips scrambling with warning
+
+**Volume Mount**:
+```yaml
+volumes:
+  - wordpress-data:/wordpress  # User mounts here
+```
+
+### Testing Results
+
+**Non-Scrambled Mode**:
+```bash
+$ docker logs test-wordpress-1
+WordPress not found in /wordpress - copying now...
+Complete! WordPress has been successfully copied to /wordpress
+SCRAMBLE_ON_START is disabled - symlinking WordPress files...
+Creating symlink: /var/www/html -> /wordpress
+
+$ docker exec test-wordpress-1 ls -la /var/www/html
+lrwxrwxrwx 1 root root 10 Jan 24 17:32 html -> /wordpress
+```
+
+**Scrambled Mode**:
+```bash
+$ docker logs test-wordpress-1
+SCRAMBLE_ON_START is enabled - deep copying and scrambling WordPress files...
+Copying /wordpress to /var/www/html...
+WARNING: Dictionary file not found at /var/lib/encrypted-execution/token-map.json
+PHP files copied but NOT scrambled
+
+$ docker exec test-wordpress-1 ls -la /var/www/html
+drwxr-xr-x 5 www-data www-data 4096 Jan 24 17:32 html
+```
+
+### Benefits of This Architecture
+
+1. **Source Code Protection**: Original files never modified when scrambling
+2. **Easy Development**: Switch between modes by changing environment variable
+3. **Transparency**: Users can diff original vs scrambled files
+4. **Safety**: No risk of losing original source code
+5. **Performance**: Symlink mode has zero overhead
+6. **Flexibility**: Supports both host directories and Docker volumes
+
+### Migration from Previous Version
+
+**Old mount point**: `/var/www/html`  
+**New mount point**: `/wordpress`
+
+**Update your docker-compose.yml**:
+```diff
+volumes:
+-  - wordpress-data:/var/www/html
++  - wordpress-data:/wordpress
+```
+
+**Update your docker run commands**:
+```diff
+- -v wordpress-files:/var/www/html \
++ -v wordpress-files:/wordpress \
+```
+
+No other changes required - the entrypoint handles everything automatically.

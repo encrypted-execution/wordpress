@@ -10,7 +10,7 @@ services:
     environment:
       # Set to "true" to enable PHP symbol scrambling/encryption
       # Set to "false" for standard PHP (vanilla mode)
-      SCRAMBLE_ON_START: "false"
+      SCRAMBLE_ON_START: "true"
 
       # WordPress database configuration
       WORDPRESS_DB_HOST: db

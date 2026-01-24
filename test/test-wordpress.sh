@@ -279,19 +279,51 @@ test_scrambled_mode() {
     log_info "Starting containers in scrambled mode..."
     docker compose up -d
 
-    # Give container a moment to start or fail
-    sleep 2
+    # Give container a moment to check for dictionary and start generation if needed
+    sleep 5
+
+    # Check container logs to see if dictionary generation is happening
+    local logs=$(docker compose logs wordpress 2>&1)
+
+    if echo "$logs" | grep -q "Scrambling dictionary not found - generating now"; then
+        log_info "Dictionary generation detected - this will take ~40 seconds..."
+        log_info "Waiting for PHP scrambler and recompilation to complete..."
+
+        # Wait for dictionary generation and PHP recompilation (up to 90 seconds)
+        local wait_attempt=0
+        local max_wait=45  # 45 * 2 = 90 seconds
+        while [ $wait_attempt -lt $max_wait ]; do
+            logs=$(docker compose logs wordpress 2>&1)
+
+            if echo "$logs" | grep -q "Dictionary generated successfully"; then
+                log_info "Dictionary generation completed!"
+                break
+            fi
+
+            if echo "$logs" | grep -qi "ERROR:"; then
+                log_error "Error occurred during dictionary generation"
+                break
+            fi
+
+            wait_attempt=$((wait_attempt + 1))
+            sleep 2
+        done
+
+        # Give a bit more time for WordPress to start after dictionary generation
+        sleep 5
+    fi
 
     # Check if container is running or exited
     local container_status=$(docker inspect test-wordpress-1 --format='{{.State.Status}}' 2>/dev/null || echo "unknown")
-
     log_info "Container status: $container_status"
 
-    # Check container logs for dictionary error
-    local logs=$(docker compose logs wordpress 2>&1)
-    local has_dict_error=$(echo "$logs" | grep -c "ERROR: SCRAMBLE_ON_START is enabled but dictionary file not found" || echo "0")
+    # Refresh logs
+    logs=$(docker compose logs wordpress 2>&1)
 
-    if [ "$has_dict_error" -gt 0 ]; then
+    # Check for critical errors that should cause failure
+    local has_critical_error=$(echo "$logs" | grep -c "ERROR: Dictionary file still not found after generation attempt" || echo "0")
+
+    if [ "$has_critical_error" -gt 0 ]; then
         # Dictionary missing - this is expected in test environment
         log_info "Dictionary not found - verifying fail-fast behavior..."
 

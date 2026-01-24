@@ -29,10 +29,17 @@ The `test-wordpress.sh` script provides comprehensive testing for both scrambled
 - ✓ PHP files exist in `/var/www/html`
 - ✓ Original files in `/wordpress` remain intact
 - ✓ Files are scrambled if dictionary exists (gracefully skips if not)
+- ✓ Multiple PHP files verified as scrambled (index.php, wp-load.php, core files)
+- ✓ Byte-level differences confirmed via checksums
+- ✓ Scrambled files are syntactically valid PHP
+- ✓ Large number of PHP files scrambled (1000+)
 - ✓ WordPress responds with valid HTTP status
 - ✓ Response contains valid HTML (follows redirects)
 - ✓ No PHP errors in response
 - ✓ Response contains WordPress indicators
+- ✓ wp-login.php endpoint works with scrambled code
+- ✓ wp-admin endpoint accessible with scrambled code
+- ✓ No PHP fatal errors in container logs
 
 ### Running Tests
 

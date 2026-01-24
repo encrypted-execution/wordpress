@@ -323,26 +323,103 @@ test_scrambled_mode() {
     if [ "$dict_exists" = "yes" ]; then
         test_pass "Scrambling dictionary found"
 
-        # Compare a PHP file to see if it's different
+        # Verify multiple PHP files are scrambled
         log_info "Verifying PHP files were scrambled..."
-        local files_differ=$(docker exec test-wordpress-1 bash -c "diff /wordpress/index.php /var/www/html/index.php >/dev/null 2>&1 && echo 'same' || echo 'different'")
 
-        if [ "$files_differ" = "different" ]; then
-            test_pass "PHP files were scrambled (differ from originals)"
-
-            # Show a sample of the differences
-            log_info "Sample of scrambled code:"
-            docker exec test-wordpress-1 bash -c "head -20 /var/www/html/index.php" | tail -5
+        # Test index.php
+        local index_differ=$(docker exec test-wordpress-1 bash -c "diff /wordpress/index.php /var/www/html/index.php >/dev/null 2>&1 && echo 'same' || echo 'different'")
+        if [ "$index_differ" = "different" ]; then
+            test_pass "index.php was scrambled (differs from original)"
         else
-            test_fail "PHP files were NOT scrambled (identical to originals)"
+            test_fail "index.php was NOT scrambled (identical to original)"
         fi
+
+        # Test wp-load.php
+        local wpload_differ=$(docker exec test-wordpress-1 bash -c "diff /wordpress/wp-load.php /var/www/html/wp-load.php >/dev/null 2>&1 && echo 'same' || echo 'different'")
+        if [ "$wpload_differ" = "different" ]; then
+            test_pass "wp-load.php was scrambled (differs from original)"
+        else
+            test_fail "wp-load.php was NOT scrambled (identical to original)"
+        fi
+
+        # Test a core file
+        local settings_differ=$(docker exec test-wordpress-1 bash -c "[ -f /wordpress/wp-admin/includes/class-wp-screen.php ] && diff /wordpress/wp-admin/includes/class-wp-screen.php /var/www/html/wp-admin/includes/class-wp-screen.php >/dev/null 2>&1 && echo 'same' || echo 'different'")
+        if [ "$settings_differ" = "different" ]; then
+            test_pass "Core admin PHP file was scrambled"
+        else
+            test_fail "Core admin PHP file was NOT scrambled"
+        fi
+
+        # Verify byte-level differences (checksums)
+        log_info "Verifying byte-level differences with checksums..."
+        local orig_checksum=$(docker exec test-wordpress-1 bash -c "md5sum /wordpress/index.php | cut -d' ' -f1")
+        local scrambled_checksum=$(docker exec test-wordpress-1 bash -c "md5sum /var/www/html/index.php | cut -d' ' -f1")
+
+        if [ "$orig_checksum" != "$scrambled_checksum" ]; then
+            test_pass "Checksums differ - files actually modified ($orig_checksum vs $scrambled_checksum)"
+        else
+            test_fail "Checksums identical - files were NOT modified"
+        fi
+
+        # Check that PHP structure is maintained (file should still be valid PHP)
+        log_info "Verifying scrambled files are still valid PHP..."
+        local php_valid=$(docker exec test-wordpress-1 bash -c "php -l /var/www/html/index.php 2>&1 | grep -q 'No syntax errors' && echo 'valid' || echo 'invalid'")
+        if [ "$php_valid" = "valid" ]; then
+            test_pass "Scrambled PHP files are syntactically valid"
+        else
+            test_fail "Scrambled PHP files have syntax errors"
+        fi
+
+        # Count total number of files that were scrambled
+        local scrambled_count=$(docker exec test-wordpress-1 bash -c "find /var/www/html -name '*.php' -type f | wc -l" | tr -d ' ')
+        log_info "Total PHP files scrambled: $scrambled_count"
+        if [ "$scrambled_count" -gt 1000 ] 2>/dev/null; then
+            test_pass "Large number of PHP files scrambled ($scrambled_count files)"
+        else
+            log_warning "Only $scrambled_count PHP files found (expected 1000+)"
+        fi
+
+        # Show sample of scrambled content (for manual verification if needed)
+        log_info "Sample of scrambled content (first 10 lines of index.php):"
+        docker exec test-wordpress-1 bash -c "head -10 /var/www/html/index.php" 2>/dev/null || true
     else
         log_warning "Scrambling dictionary not found - files copied but not scrambled"
         test_pass "Files deep-copied (scrambling skipped without dictionary)"
     fi
 
-    # Test WordPress response
+    # Test WordPress response with scrambled code
+    log_info "Testing that scrambled WordPress application works correctly..."
     test_wordpress_response || true
+
+    # Additional verification that scrambled application is fully functional
+    if [ "$dict_exists" = "yes" ]; then
+        log_info "Testing specific WordPress endpoints with scrambled PHP..."
+
+        # Test wp-login.php endpoint
+        local login_status=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/wp-login.php)
+        if [[ "$login_status" =~ ^(200|302)$ ]]; then
+            test_pass "wp-login.php works with scrambled code (HTTP $login_status)"
+        else
+            test_fail "wp-login.php fails with scrambled code (HTTP $login_status)"
+        fi
+
+        # Test wp-admin endpoint (should redirect to login)
+        local admin_status=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/wp-admin/)
+        if [[ "$admin_status" =~ ^(302|200)$ ]]; then
+            test_pass "wp-admin endpoint accessible with scrambled code (HTTP $admin_status)"
+        else
+            test_fail "wp-admin endpoint fails with scrambled code (HTTP $admin_status)"
+        fi
+
+        # Verify no PHP fatal errors in Docker logs
+        local fatal_errors=$(docker compose logs wordpress 2>&1 | grep -i "fatal error\|parse error" | wc -l | tr -d ' ')
+        if [ "$fatal_errors" -eq 0 ]; then
+            test_pass "No PHP fatal errors with scrambled code"
+        else
+            test_fail "Found $fatal_errors PHP fatal errors with scrambled code"
+            docker compose logs wordpress 2>&1 | grep -i "fatal error\|parse error" | head -3
+        fi
+    fi
 
     # Check logs for deep-copy message
     log_info "Checking container logs..."

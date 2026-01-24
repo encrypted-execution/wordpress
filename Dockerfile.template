@@ -2,7 +2,11 @@
 	def is_alpine:
 		env.variant | index("alpine")
 -}}
+{{ if is_alpine then ( -}}
 FROM php:{{ env.phpVersion }}-{{ env.variant }}
+{{ ) else ( -}}
+FROM ghcr.io/encrypted-execution/encrypted-php{{ env.phpVersion }}-{{ env.variant }}-debian:latest
+{{ ) end -}}
 
 {{ if env.version != "cli" then ( -}}
 # persistent dependencies
@@ -88,7 +92,7 @@ RUN set -ex; \
 # WARNING: imagick is likely not supported on Alpine: https://github.com/Imagick/imagick/issues/328
 {{ ) else "" end -}}
 # https://pecl.php.net/package/imagick
-	pecl install imagick-3.8.0; \
+	pecl install imagick-3.8.1; \
 	docker-php-ext-enable imagick; \
 	rm -r /tmp/pear; \
 	\

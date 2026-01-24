@@ -49,7 +49,7 @@ RUN set -ex; \
 	; \
 # WARNING: imagick is likely not supported on Alpine: https://github.com/Imagick/imagick/issues/328
 # https://pecl.php.net/package/imagick
-	pecl install imagick-3.8.0; \
+	pecl install imagick-3.8.1; \
 	docker-php-ext-enable imagick; \
 	rm -r /tmp/pear; \
 	\
@@ -99,8 +99,8 @@ RUN { \
 # sub   rsa2048 2018-05-31 [E]
 ENV WORDPRESS_CLI_GPG_KEY 63AF7AA15067C05616FDDD88A3A2E8F226F0BC06
 
-ENV WORDPRESS_CLI_VERSION 2.11.0
-ENV WORDPRESS_CLI_SHA512 adb12146bab8d829621efed41124dcd0012f9027f47e0228be7080296167566070e4a026a09c3989907840b21de94b7a35f3bfbd5f827c12f27c5803546d1bba
+ENV WORDPRESS_CLI_VERSION 2.12.0
+ENV WORDPRESS_CLI_SHA512 4bc43d220373fc65bf0f751ab0d0f13620b85b6c52c92ebe20b7cbbf99e48218addb71f46fb8b83e513609936a31d5ea0ad12f0d1cd696a4e8c2023c2f1dd6e5
 
 RUN set -ex; \
 	\

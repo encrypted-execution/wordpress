@@ -1,47 +1,47 @@
 {
   "beta": {
     "phpVersions": [
-      "8.1",
       "8.2",
       "8.3",
-      "8.4"
+      "8.4",
+      "8.5"
     ],
-    "sha1": "e4d026b4c720e0a48795c9524f044ca73cf15409",
-    "upstream": "6.8-RC3",
+    "sha1": "256dda5bb6a43aecd806b7a62528f442c06e6c25",
+    "upstream": "6.9",
     "variants": [
       "apache",
       "fpm",
       "fpm-alpine"
     ],
-    "version": "6.8-RC3"
+    "version": "6.9"
   },
   "cli": {
     "phpVersions": [
-      "8.1",
       "8.2",
       "8.3",
-      "8.4"
+      "8.4",
+      "8.5"
     ],
-    "sha512": "adb12146bab8d829621efed41124dcd0012f9027f47e0228be7080296167566070e4a026a09c3989907840b21de94b7a35f3bfbd5f827c12f27c5803546d1bba",
+    "sha512": "4bc43d220373fc65bf0f751ab0d0f13620b85b6c52c92ebe20b7cbbf99e48218addb71f46fb8b83e513609936a31d5ea0ad12f0d1cd696a4e8c2023c2f1dd6e5",
     "variants": [
       "alpine"
     ],
-    "version": "2.11.0"
+    "version": "2.12.0"
   },
   "latest": {
     "phpVersions": [
-      "8.1",
       "8.2",
       "8.3",
-      "8.4"
+      "8.4",
+      "8.5"
     ],
-    "sha1": "ff727df89b694749e91e357dc2329fac620b3906",
-    "upstream": "6.7.2",
+    "sha1": "256dda5bb6a43aecd806b7a62528f442c06e6c25",
+    "upstream": "6.9",
     "variants": [
       "apache",
       "fpm",
       "fpm-alpine"
     ],
-    "version": "6.7.2"
+    "version": "6.9"
   }
 }

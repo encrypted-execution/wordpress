@@ -4,7 +4,7 @@
 # PLEASE DO NOT EDIT IT DIRECTLY.
 #
 
-FROM php:8.2-fpm
+FROM ghcr.io/encrypted-execution/encrypted-php8.2-fpm-debian:latest
 
 # persistent dependencies
 RUN set -eux; \
@@ -47,7 +47,7 @@ RUN set -ex; \
 		zip \
 	; \
 # https://pecl.php.net/package/imagick
-	pecl install imagick-3.8.0; \
+	pecl install imagick-3.8.1; \
 	docker-php-ext-enable imagick; \
 	rm -r /tmp/pear; \
 	\
@@ -104,8 +104,8 @@ RUN { \
 	} > /usr/local/etc/php/conf.d/error-logging.ini
 
 RUN set -eux; \
-	version='6.8-RC3'; \
-	sha1='e4d026b4c720e0a48795c9524f044ca73cf15409'; \
+	version='6.9'; \
+	sha1='256dda5bb6a43aecd806b7a62528f442c06e6c25'; \
 	\
 	curl -o wordpress.tar.gz -fL "https://wordpress.org/wordpress-$version.tar.gz"; \
 	echo "$sha1 *wordpress.tar.gz" | sha1sum -c -; \

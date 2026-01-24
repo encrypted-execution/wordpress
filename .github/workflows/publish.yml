@@ -24,18 +24,21 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Set up QEMU for multi-platform builds
+        uses: docker/setup-qemu-action@v3
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build WordPress PHP Base Image (for building final image)
+      - name: Build WordPress PHP Base Image locally for testing
         run: |
           cd wordpress-php-base
-          docker build -t ghcr.io/encrypted-execution/encrypted-wordpress-php8.5-apache:latest .
+          docker build --platform linux/amd64 -t ghcr.io/encrypted-execution/encrypted-wordpress-php8.5-apache:latest .
 
-      - name: Build WordPress Image (without pushing)
+      - name: Build WordPress Image locally for testing
         run: |
           cd latest/php8.5/apache
-          docker build -t test-wordpress:local .
+          docker build --platform linux/amd64 -t test-wordpress:local .
 
       - name: Run Tests
         run: |
@@ -62,7 +65,31 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract metadata (tags, labels)
+      - name: Extract metadata for base image
+        id: meta-base
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=base-latest,enable={{is_default_branch}}
+            type=raw,value=base-${{ github.sha }}
+
+      - name: Build and push WordPress PHP Base Image (multi-platform)
+        uses: docker/build-push-action@v5
+        with:
+          context: ./wordpress-php-base
+          push: true
+          tags: ${{ steps.meta-base.outputs.tags }}
+          labels: ${{ steps.meta-base.outputs.labels }}
+          cache-from: |
+            type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-base-${{ github.sha }}
+            type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-base-latest
+          cache-to: |
+            type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-base-${{ github.sha }},mode=max
+            type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-base-latest,mode=max
+          platforms: linux/amd64,linux/arm64
+
+      - name: Extract metadata for WordPress image
         id: meta
         uses: docker/metadata-action@v5
         with:
@@ -77,7 +104,12 @@ jobs:
             type=sha,prefix={{branch}}-,format=short
             type=sha,format=long
 
-      - name: Build and push WordPress Image
+      - name: Update Dockerfile to use pushed base image
+        run: |
+          cd latest/php8.5/apache
+          sed -i "s|FROM ghcr.io/encrypted-execution/encrypted-wordpress-php8.5-apache:latest|FROM ghcr.io/encrypted-execution/encrypted-wordpress-php8.5-apache:base-latest|g" Dockerfile
+
+      - name: Build and push WordPress Image (multi-platform)
         uses: docker/build-push-action@v5
         with:
           context: ./latest/php8.5/apache
@@ -90,22 +122,32 @@ jobs:
           cache-to: |
             type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-${{ github.sha }},mode=max
             type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-latest,mode=max
-          platforms: linux/amd64
+          platforms: linux/amd64,linux/arm64
 
-      - name: Verify published image
+      - name: Verify published image (amd64)
         run: |
-          docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
-          docker run --rm ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest php -v
-          docker run --rm ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest php -m | grep -E "(mysqli|gd|intl|bcmath|exif|zip)"
+          docker pull --platform linux/amd64 ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+          docker run --rm --platform linux/amd64 ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest php -v
+          docker run --rm --platform linux/amd64 ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest php -m | grep -E "(mysqli|gd|intl|bcmath|exif|zip)"
 
       - name: Display published versions
         run: |
-          echo "✅ Successfully published image with following tags:"
+          echo "✅ Successfully published images with following tags:"
+          echo ""
+          echo "📦 Main WordPress Image:"
           echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest"
           echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:main"
           echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:main-$(git rev-parse --short HEAD)"
           echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:sha-$(git rev-parse HEAD)"
           echo ""
-          echo "📦 Build cache stored as:"
+          echo "🏗️  Base PHP Image (with WordPress extensions):"
+          echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:base-latest"
+          echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:base-${{ github.sha }}"
+          echo ""
+          echo "💾 Build Cache:"
           echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-${{ github.sha }}"
           echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-latest"
+          echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-base-${{ github.sha }}"
+          echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-base-latest"
+          echo ""
+          echo "🖥️  Platforms: linux/amd64, linux/arm64"

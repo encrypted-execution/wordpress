@@ -28,11 +28,14 @@ This WordPress image uses [Encrypted-Execution PHP](https://github.com/encrypted
 
 ## Quick Start
 
+### Basic Usage (Non-Scrambled Mode)
+
 ```bash
 docker pull ghcr.io/encrypted-execution/wordpress:latest
 
 docker run -d \
   -p 8080:80 \
+  -e SCRAMBLE_ON_START=false \
   -e WORDPRESS_DB_HOST=mysql \
   -e WORDPRESS_DB_USER=wordpress \
   -e WORDPRESS_DB_PASSWORD=password \
@@ -40,11 +43,12 @@ docker run -d \
   ghcr.io/encrypted-execution/wordpress:latest
 ```
 
-### With MySQL
+### With MySQL Database
 
 ```bash
 docker network create wordpress-net
 
+# Start MySQL
 docker run -d \
   --name mysql \
   --network wordpress-net \
@@ -52,12 +56,15 @@ docker run -d \
   -e MYSQL_DATABASE=wordpress \
   -e MYSQL_USER=wordpress \
   -e MYSQL_PASSWORD=password \
+  -v mysql-data:/var/lib/mysql \
   mysql:8.0
 
+# Start WordPress (non-scrambled mode)
 docker run -d \
   --name wordpress \
   --network wordpress-net \
   -p 8080:80 \
+  -e SCRAMBLE_ON_START=false \
   -e WORDPRESS_DB_HOST=mysql \
   -e WORDPRESS_DB_USER=wordpress \
   -e WORDPRESS_DB_PASSWORD=password \
@@ -67,21 +74,162 @@ docker run -d \
 
 Visit http://localhost:8080 to complete WordPress installation.
 
+## Persistent Storage
+
+WordPress files and uploads need persistent storage for production use.
+
+### Auto-Populate WordPress Files (Recommended)
+
+Mount an **empty directory** or Docker volume at `/var/www/html` and WordPress will automatically populate it with default files on first startup:
+
+```bash
+# Using a Docker volume (recommended)
+docker volume create wordpress-files
+
+docker run -d \
+  --name wordpress \
+  -p 8080:80 \
+  -e SCRAMBLE_ON_START=false \
+  -e WORDPRESS_DB_HOST=mysql \
+  -e WORDPRESS_DB_USER=wordpress \
+  -e WORDPRESS_DB_PASSWORD=password \
+  -e WORDPRESS_DB_NAME=wordpress \
+  -v wordpress-files:/var/www/html \
+  ghcr.io/encrypted-execution/wordpress:latest
+
+# Or using a host directory
+mkdir -p ./wordpress-data
+
+docker run -d \
+  --name wordpress \
+  -p 8080:80 \
+  -e SCRAMBLE_ON_START=false \
+  -e WORDPRESS_DB_HOST=mysql \
+  -e WORDPRESS_DB_USER=wordpress \
+  -e WORDPRESS_DB_PASSWORD=password \
+  -e WORDPRESS_DB_NAME=wordpress \
+  -v ./wordpress-data:/var/www/html \
+  ghcr.io/encrypted-execution/wordpress:latest
+```
+
+**What happens on first startup:**
+- The container detects the empty `/var/www/html` directory
+- WordPress core files are automatically copied from `/usr/src/wordpress`
+- Your mounted directory is now populated and ready to use
+- Subsequent restarts reuse existing files (no re-copy)
+
+### Mount Existing WordPress Installation
+
+To use your own existing WordPress installation:
+
+```bash
+docker run -d \
+  --name wordpress \
+  -p 8080:80 \
+  -e SCRAMBLE_ON_START=false \
+  -e WORDPRESS_DB_HOST=mysql \
+  -e WORDPRESS_DB_USER=wordpress \
+  -e WORDPRESS_DB_PASSWORD=password \
+  -e WORDPRESS_DB_NAME=wordpress \
+  -v /path/to/your/wordpress:/var/www/html \
+  ghcr.io/encrypted-execution/wordpress:latest
+```
+
+### Mount Specific Directories
+
+For more granular control, mount individual directories:
+
+```bash
+docker run -d \
+  --name wordpress \
+  -p 8080:80 \
+  -e SCRAMBLE_ON_START=false \
+  -e WORDPRESS_DB_HOST=mysql \
+  -e WORDPRESS_DB_USER=wordpress \
+  -e WORDPRESS_DB_PASSWORD=password \
+  -e WORDPRESS_DB_NAME=wordpress \
+  -v wordpress-files:/var/www/html \
+  -v wordpress-plugins:/var/www/html/wp-content/plugins \
+  -v wordpress-themes:/var/www/html/wp-content/themes \
+  -v wordpress-uploads:/var/www/html/wp-content/uploads \
+  ghcr.io/encrypted-execution/wordpress:latest
+```
+
+### Complete Production Example with Persistent Storage
+
+```bash
+# Create network
+docker network create wordpress-net
+
+# Create volumes for persistence
+docker volume create mysql-data
+docker volume create wordpress-files
+
+# Start MySQL with persistent storage
+docker run -d \
+  --name mysql \
+  --network wordpress-net \
+  -e MYSQL_ROOT_PASSWORD=rootpass \
+  -e MYSQL_DATABASE=wordpress \
+  -e MYSQL_USER=wordpress \
+  -e MYSQL_PASSWORD=password \
+  -v mysql-data:/var/lib/mysql \
+  mysql:8.0
+
+# Start WordPress with persistent storage (non-scrambled)
+docker run -d \
+  --name wordpress \
+  --network wordpress-net \
+  -p 8080:80 \
+  -e SCRAMBLE_ON_START=false \
+  -e WORDPRESS_DB_HOST=mysql \
+  -e WORDPRESS_DB_USER=wordpress \
+  -e WORDPRESS_DB_PASSWORD=password \
+  -e WORDPRESS_DB_NAME=wordpress \
+  -v wordpress-files:/var/www/html \
+  ghcr.io/encrypted-execution/wordpress:latest
+```
+
 ## Encryption Modes
 
 ### Non-Scrambled Mode (Default)
 
-Runs with standard PHP (vanilla mode):
+Runs with standard PHP (vanilla mode) - recommended for development and when you don't need encryption:
+
 ```bash
-docker run -e SCRAMBLE_ON_START=false ...
+docker run -d \
+  -p 8080:80 \
+  -e SCRAMBLE_ON_START=false \
+  -e WORDPRESS_DB_HOST=mysql \
+  -e WORDPRESS_DB_USER=wordpress \
+  -e WORDPRESS_DB_PASSWORD=password \
+  -e WORDPRESS_DB_NAME=wordpress \
+  -v wordpress-files:/var/www/html \
+  ghcr.io/encrypted-execution/wordpress:latest
 ```
 
 ### Scrambled Mode
 
-Runs with encrypted/scrambled PHP for enhanced protection:
+Runs with encrypted/scrambled PHP for enhanced protection - use in production for source code protection:
+
 ```bash
-docker run -e SCRAMBLE_ON_START=true ...
+docker run -d \
+  -p 8080:80 \
+  -e SCRAMBLE_ON_START=true \
+  -e WORDPRESS_DB_HOST=mysql \
+  -e WORDPRESS_DB_USER=wordpress \
+  -e WORDPRESS_DB_PASSWORD=password \
+  -e WORDPRESS_DB_NAME=wordpress \
+  -v wordpress-files:/var/www/html \
+  ghcr.io/encrypted-execution/wordpress:latest
 ```
+
+**Important Notes:**
+- Scrambling happens at PHP parser level, not on your WordPress files
+- WordPress files remain readable on disk
+- PHP execution is protected through symbol scrambling
+- Performance impact is minimal
+- Switch between modes by changing `SCRAMBLE_ON_START` value
 
 ## Architecture
 
@@ -126,6 +274,10 @@ docker build -t wordpress-encrypted:latest .
 
 ## Testing
 
+### Using Docker Compose
+
+The repository includes a `docker-compose.yml` for testing:
+
 ```bash
 cd test
 docker-compose up
@@ -133,13 +285,80 @@ docker-compose up
 # Visit http://localhost:8080
 ```
 
-Test with scrambling enabled:
+### Example docker-compose.yml
+
 ```yaml
-# test/docker-compose.yml
+version: '3.8'
+
+services:
+  wordpress:
+    image: ghcr.io/encrypted-execution/wordpress:latest
+    ports:
+      - "8080:80"
+    environment:
+      SCRAMBLE_ON_START: "false"  # Set to "true" for encrypted mode
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: wordpress
+      WORDPRESS_DB_NAME: wordpress
+    volumes:
+      - wordpress_data:/var/www/html
+    depends_on:
+      - db
+    networks:
+      - wordpress_network
+
+  db:
+    image: mysql:8.0
+    environment:
+      MYSQL_DATABASE: wordpress
+      MYSQL_USER: wordpress
+      MYSQL_PASSWORD: wordpress
+      MYSQL_ROOT_PASSWORD: rootpassword
+    volumes:
+      - db_data:/var/lib/mysql
+    networks:
+      - wordpress_network
+
+volumes:
+  wordpress_data:
+  db_data:
+
+networks:
+  wordpress_network:
+    driver: bridge
+```
+
+### Test with Scrambling Enabled
+
+To test with encrypted PHP, change the environment variable:
+
+```yaml
 services:
   wordpress:
     environment:
-      SCRAMBLE_ON_START: "true"
+      SCRAMBLE_ON_START: "true"  # Enable encryption
+```
+
+Or use environment file:
+
+```bash
+# .env file
+SCRAMBLE_ON_START=true
+WORDPRESS_DB_HOST=db
+WORDPRESS_DB_USER=wordpress
+WORDPRESS_DB_PASSWORD=wordpress
+WORDPRESS_DB_NAME=wordpress
+```
+
+Then reference in docker-compose.yml:
+
+```yaml
+services:
+  wordpress:
+    env_file: .env
+    volumes:
+      - wordpress_data:/var/www/html
 ```
 
 ## Environment Variables

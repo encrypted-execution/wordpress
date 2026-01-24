@@ -41,7 +41,7 @@ test_fail() {
 
 cleanup() {
     log_info "Cleaning up..."
-    docker-compose down -v >/dev/null 2>&1 || true
+    docker compose down -v >/dev/null 2>&1 || true
 }
 
 wait_for_wordpress() {
@@ -125,19 +125,19 @@ test_auto_populate() {
     log_info "========================================="
 
     # Ensure we start with a clean slate
-    docker-compose down -v >/dev/null 2>&1 || true
+    docker compose down -v >/dev/null 2>&1 || true
 
     # Set SCRAMBLE_ON_START=false for this test
-    sed -i.bak 's/SCRAMBLE_ON_START: "true"/SCRAMBLE_ON_START: "false"/' docker-compose.yml
+    sed -i.bak 's/SCRAMBLE_ON_START: "true"/SCRAMBLE_ON_START: "false"/' docker compose.yml
 
     # Start containers (this will create an empty wordpress_data volume)
     log_info "Starting containers with empty /wordpress volume..."
-    docker-compose up -d
+    docker compose up -d
 
     # Wait for WordPress
     if ! wait_for_wordpress; then
         test_fail "WordPress failed to start"
-        docker-compose logs wordpress | tail -20
+        docker compose logs wordpress | tail -20
         return 1
     fi
 
@@ -188,7 +188,7 @@ test_auto_populate() {
 
     # Check logs for auto-population message
     log_info "Checking container logs..."
-    local logs=$(docker-compose logs wordpress 2>&1)
+    local logs=$(docker compose logs wordpress 2>&1)
 
     if echo "$logs" | grep -q "WordPress not found in /wordpress - copying now"; then
         test_pass "Entrypoint detected empty directory and initiated copy"
@@ -212,16 +212,16 @@ test_non_scrambled_mode() {
     log_info "========================================="
 
     # Set SCRAMBLE_ON_START=false
-    sed -i.bak 's/SCRAMBLE_ON_START: "true"/SCRAMBLE_ON_START: "false"/' docker-compose.yml
+    sed -i.bak 's/SCRAMBLE_ON_START: "true"/SCRAMBLE_ON_START: "false"/' docker compose.yml
 
     # Start containers
     log_info "Starting containers in non-scrambled mode..."
-    docker-compose up -d
+    docker compose up -d
 
     # Wait for WordPress
     if ! wait_for_wordpress; then
         test_fail "WordPress failed to start"
-        docker-compose logs wordpress | tail -20
+        docker compose logs wordpress | tail -20
         return 1
     fi
 
@@ -250,7 +250,7 @@ test_non_scrambled_mode() {
 
     # Check logs for errors
     log_info "Checking container logs..."
-    local logs=$(docker-compose logs wordpress 2>&1)
+    local logs=$(docker compose logs wordpress 2>&1)
 
     if echo "$logs" | grep -q "Creating symlink: /var/www/html -> /wordpress"; then
         test_pass "Entrypoint created symlink as expected"
@@ -273,16 +273,16 @@ test_scrambled_mode() {
     log_info "========================================="
 
     # Set SCRAMBLE_ON_START=true
-    sed -i.bak 's/SCRAMBLE_ON_START: "false"/SCRAMBLE_ON_START: "true"/' docker-compose.yml
+    sed -i.bak 's/SCRAMBLE_ON_START: "false"/SCRAMBLE_ON_START: "true"/' docker compose.yml
 
     # Start containers
     log_info "Starting containers in scrambled mode..."
-    docker-compose up -d
+    docker compose up -d
 
     # Wait for WordPress
     if ! wait_for_wordpress; then
         test_fail "WordPress failed to start"
-        docker-compose logs wordpress | tail -20
+        docker compose logs wordpress | tail -20
         return 1
     fi
 
@@ -346,7 +346,7 @@ test_scrambled_mode() {
 
     # Check logs for deep-copy message
     log_info "Checking container logs..."
-    local logs=$(docker-compose logs wordpress 2>&1)
+    local logs=$(docker compose logs wordpress 2>&1)
 
     if echo "$logs" | grep -q "deep copying and scrambling"; then
         test_pass "Entrypoint performed deep-copy as expected"
@@ -370,8 +370,8 @@ main() {
     log_info "============================================="
 
     # Ensure we're in the test directory
-    if [ ! -f "docker-compose.yml" ]; then
-        log_error "docker-compose.yml not found. Run this script from the test/ directory"
+    if [ ! -f "docker compose.yml" ]; then
+        log_error "docker compose.yml not found. Run this script from the test/ directory"
         exit 1
     fi
 
@@ -385,9 +385,9 @@ main() {
     echo ""
     test_scrambled_mode || true
 
-    # Restore docker-compose.yml
-    if [ -f "docker-compose.yml.bak" ]; then
-        mv docker-compose.yml.bak docker-compose.yml
+    # Restore docker compose.yml
+    if [ -f "docker compose.yml.bak" ]; then
+        mv docker compose.yml.bak docker compose.yml
     fi
 
     # Print summary

@@ -95,7 +95,7 @@ You can also test manually using Docker Compose:
 **Non-Scrambled Mode:**
 ```bash
 # Edit docker-compose.yml: SCRAMBLE_ON_START: "false"
-docker-compose up -d
+docker compose up -d
 
 # Verify symlink
 docker exec test-wordpress-1 ls -la /var/www/html
@@ -104,13 +104,13 @@ docker exec test-wordpress-1 ls -la /var/www/html
 curl -L http://localhost:8080
 
 # Cleanup
-docker-compose down -v
+docker compose down -v
 ```
 
 **Scrambled Mode:**
 ```bash
 # Edit docker-compose.yml: SCRAMBLE_ON_START: "true"
-docker-compose up -d
+docker compose up -d
 
 # Verify deep-copy
 docker exec test-wordpress-1 ls -la /var/www/html
@@ -122,7 +122,7 @@ docker exec test-wordpress-1 ls -la /wordpress
 curl -L http://localhost:8080
 
 # Cleanup
-docker-compose down -v
+docker compose down -v
 ```
 
 ## Test Requirements
@@ -176,14 +176,14 @@ To test actual scrambling, the dictionary must be generated during PHP compilati
 
 **Port already in use:**
 ```bash
-docker-compose down -v  # Clean up any existing containers
+docker compose down -v  # Clean up any existing containers
 ```
 
 **Tests timing out:**
 ```bash
 # Check container logs
-docker-compose logs wordpress
-docker-compose logs db
+docker compose logs wordpress
+docker compose logs db
 ```
 
 **Platform warnings:**

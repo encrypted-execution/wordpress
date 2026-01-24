@@ -290,7 +290,7 @@ The repository includes a `docker-compose.yml` for testing:
 
 ```bash
 cd test
-docker-compose up
+docker compose up
 
 # Visit http://localhost:8080
 ```

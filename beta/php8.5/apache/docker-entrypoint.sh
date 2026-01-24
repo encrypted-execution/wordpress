@@ -105,30 +105,97 @@ if [[ "$1" == apache2* ]] || [ "$1" = 'php-fpm' ]; then
 		echo >&2 "Copying $WORDPRESS_SOURCE to $WORDPRESS_TARGET..."
 		cp -a "$WORDPRESS_SOURCE/." "$WORDPRESS_TARGET/"
 
-		# Scramble PHP files if dictionary exists
-		if [ -f "$DICT_FILE" ]; then
-			echo >&2 "Scrambling PHP files using dictionary: $DICT_FILE"
+		# Check if scrambling dictionary exists, generate if needed
+		if [ ! -f "$DICT_FILE" ]; then
+			echo >&2 "Scrambling dictionary not found - generating now..."
+			echo >&2 "This will scramble PHP's parser and generate the token dictionary"
+			echo >&2 ""
 
-			# Find all .php files and transform them
-			find "$WORDPRESS_TARGET" -type f -name "*.php" | while read -r phpfile; do
-				# Create a temporary file for the transformed content
-				tmpfile="${phpfile}.scrambled.tmp"
+			# Ensure dictionary directory exists
+			mkdir -p "$(dirname "$DICT_FILE")"
 
-				# Transform the PHP file
-				if php /usr/local/bin/transform-php-file.php "$phpfile" "$tmpfile" "$DICT_FILE" 2>/dev/null; then
-					# Replace original with scrambled version
-					mv "$tmpfile" "$phpfile"
-				else
-					# If transformation fails, keep original and clean up temp file
-					echo >&2 "WARNING: Failed to scramble $phpfile - keeping original"
-					rm -f "$tmpfile"
-				fi
-			done
+			# Run the PHP scrambler to generate the dictionary
+			ENCRYPTED_EXECUTION_PATH=${ENCRYPTED_EXECUTION_PATH:-/usr/local/encrypted-execution}
+			PHP_SRC_PATH=${PHP_SRC_PATH:-/usr/src/php}
 
-			echo >&2 "PHP files scrambled successfully!"
+			if [ -x "$ENCRYPTED_EXECUTION_PATH/run-scrambler.sh" ]; then
+				echo >&2 "Running PHP token scrambler to generate dictionary..."
+				echo >&2 "NOTE: PHP will NOT be recompiled yet - transforming WordPress files first"
+				echo >&2 ""
+				export PHP_SRC_PATH
+				"$ENCRYPTED_EXECUTION_PATH/run-scrambler.sh" || {
+					echo >&2 "ERROR: Failed to run scrambler"
+					exit 1
+				}
+				echo >&2 ""
+
+				echo >&2 "Dictionary generated successfully at $DICT_FILE"
+				echo >&2 ""
+			else
+				echo >&2 "ERROR: Scrambler not found at $ENCRYPTED_EXECUTION_PATH/run-scrambler.sh"
+				echo >&2 "ERROR: Cannot generate scrambling dictionary"
+				echo >&2 "ERROR: This is a critical security requirement - failing fast"
+				exit 1
+			fi
+		fi
+
+		# Verify dictionary exists before proceeding
+		if [ ! -f "$DICT_FILE" ]; then
+			echo >&2 "ERROR: Dictionary file still not found at $DICT_FILE after generation attempt"
+			echo >&2 "ERROR: Cannot proceed without scrambling dictionary"
+			echo >&2 "ERROR: This is a critical security requirement - failing fast"
+			exit 1
+		fi
+
+		echo >&2 "Scrambling PHP files using dictionary: $DICT_FILE"
+
+		# Track scrambling failures
+		SCRAMBLE_FAILURES=0
+		SCRAMBLE_SUCCESS=0
+
+		# Find all .php files and transform them
+		find "$WORDPRESS_TARGET" -type f -name "*.php" | while read -r phpfile; do
+			# Create a temporary file for the transformed content
+			tmpfile="${phpfile}.scrambled.tmp"
+
+			# Transform the PHP file
+			if php /usr/local/bin/transform-php-file.php "$phpfile" "$tmpfile" "$DICT_FILE" 2>&1; then
+				# Replace original with scrambled version
+				mv "$tmpfile" "$phpfile"
+				SCRAMBLE_SUCCESS=$((SCRAMBLE_SUCCESS + 1))
+			else
+				# Scrambling failure is critical - exit immediately
+				echo >&2 "ERROR: Failed to scramble $phpfile"
+				echo >&2 "ERROR: This is a critical failure - cannot continue"
+				rm -f "$tmpfile"
+				exit 1
+			fi
+		done
+
+		# Verify at least some files were scrambled
+		TOTAL_PHP_FILES=$(find "$WORDPRESS_TARGET" -type f -name "*.php" | wc -l)
+		echo >&2 "Successfully scrambled PHP files in $WORDPRESS_TARGET"
+		echo >&2 "Total PHP files processed: $TOTAL_PHP_FILES"
+		echo >&2 ""
+
+		# Now recompile PHP with scrambled tokens so it can execute the scrambled code
+		echo >&2 "Recompiling PHP interpreter with scrambled tokens..."
+		echo >&2 "This allows PHP to execute the scrambled WordPress files"
+		echo >&2 ""
+
+		if [ -x "$ENCRYPTED_EXECUTION_PATH/recompile-php.sh" ]; then
+			"$ENCRYPTED_EXECUTION_PATH/recompile-php.sh" || {
+				echo >&2 "ERROR: Failed to recompile PHP"
+				exit 1
+			}
+			echo >&2 ""
+			echo >&2 "PHP recompilation complete!"
+			echo >&2 "WordPress files and PHP interpreter are now both scrambled"
+			echo >&2 ""
 		else
-			echo >&2 "WARNING: Dictionary file not found at $DICT_FILE - skipping scrambling"
-			echo >&2 "PHP files copied but NOT scrambled"
+			echo >&2 "ERROR: recompile-php.sh not found"
+			echo >&2 "ERROR: PHP must be recompiled to execute scrambled code"
+			exit 1
 		fi
 
 		# Ensure correct ownership

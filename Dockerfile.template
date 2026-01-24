@@ -5,7 +5,7 @@
 {{ if is_alpine then ( -}}
 FROM php:{{ env.phpVersion }}-{{ env.variant }}
 {{ ) else ( -}}
-FROM ghcr.io/encrypted-execution/encrypted-php{{ env.phpVersion }}-{{ env.variant }}-debian:latest
+FROM ghcr.io/encrypted-execution/wordpress-php{{ env.phpVersion }}-{{ env.variant }}:latest
 {{ ) end -}}
 
 {{ if env.version != "cli" then ( -}}
@@ -43,10 +43,10 @@ RUN set -ex; \
 WORKDIR /var/www/html
 {{ ) end -}}
 
+{{ if is_alpine then ( -}}
 # install the PHP extensions we need (https://make.wordpress.org/hosting/handbook/handbook/server-environment/#php-extensions)
 RUN set -ex; \
 	\
-{{ if is_alpine then ( -}}
 	apk add --no-cache --virtual .build-deps \
 		$PHPIZE_DEPS \
 		freetype-dev \
@@ -58,21 +58,6 @@ RUN set -ex; \
 		libwebp-dev \
 		libzip-dev \
 	; \
-{{ ) else ( -}}
-	savedAptMark="$(apt-mark showmanual)"; \
-	\
-	apt-get update; \
-	apt-get install -y --no-install-recommends \
-		libavif-dev \
-		libfreetype6-dev \
-		libicu-dev \
-		libjpeg-dev \
-		libmagickwand-dev \
-		libpng-dev \
-		libwebp-dev \
-		libzip-dev \
-	; \
-{{ ) end -}}
 	\
 	docker-php-ext-configure gd \
 		--with-avif \
@@ -88,9 +73,7 @@ RUN set -ex; \
 		mysqli \
 		zip \
 	; \
-{{ if is_alpine then ( -}}
 # WARNING: imagick is likely not supported on Alpine: https://github.com/Imagick/imagick/issues/328
-{{ ) else "" end -}}
 # https://pecl.php.net/package/imagick
 	pecl install imagick-3.8.1; \
 	docker-php-ext-enable imagick; \
@@ -104,7 +87,6 @@ RUN set -ex; \
 	\
 	extDir="$(php -r 'echo ini_get("extension_dir");')"; \
 	[ -d "$extDir" ]; \
-{{ if is_alpine then ( -}}
 	runDeps="$( \
 		scanelf --needed --nobanner --format '%n#p' --recursive "$extDir" \
 			| tr ',' '\n' \
@@ -113,30 +95,18 @@ RUN set -ex; \
 	)"; \
 	apk add --no-network --virtual .wordpress-phpexts-rundeps $runDeps; \
 	apk del --no-network .build-deps; \
-{{ ) else ( -}}
-# reset apt-mark's "manual" list so that "purge --auto-remove" will remove all build dependencies
-	apt-mark auto '.*' > /dev/null; \
-	apt-mark manual $savedAptMark; \
-	ldd "$extDir"/*.so \
-		| awk '/=>/ { so = $(NF-1); if (index(so, "/usr/local/") == 1) { next }; gsub("^/(usr/)?", "", so); printf "*%s\n", so }' \
-		| sort -u \
-		| xargs -r dpkg-query --search \
-		| cut -d: -f1 \
-		| sort -u \
-		| xargs -rt apt-mark manual; \
-	\
-	apt-get purge -y --auto-remove -o APT::AutoRemove::RecommendsImportant=false; \
-	rm -rf /var/lib/apt/lists/*; \
-{{ ) end -}}
 	\
 	! { ldd "$extDir"/*.so | grep 'not found'; }; \
 # check for output like "PHP Warning:  PHP Startup: Unable to load dynamic library 'foo' (tried: ...)
 	err="$(php --version 3>&1 1>&2 2>&3)"; \
 	[ -z "$err" ]
+{{ ) else "" end -}}
+# Note: For non-Alpine variants, PHP extensions are pre-installed in the wordpress-php base image
 
 # set recommended PHP.ini settings
 {{ if env.version != "cli" then ( -}}
 # see https://secure.php.net/manual/en/opcache.installation.php
+{{ if is_alpine then ( -}}
 RUN set -eux; \
 	docker-php-ext-enable opcache; \
 	{ \
@@ -145,6 +115,15 @@ RUN set -eux; \
 		echo 'opcache.max_accelerated_files=4000'; \
 		echo 'opcache.revalidate_freq=2'; \
 	} > /usr/local/etc/php/conf.d/opcache-recommended.ini
+{{ ) else ( -}}
+RUN set -eux; \
+	{ \
+		echo 'opcache.memory_consumption=128'; \
+		echo 'opcache.interned_strings_buffer=8'; \
+		echo 'opcache.max_accelerated_files=4000'; \
+		echo 'opcache.revalidate_freq=2'; \
+	} > /usr/local/etc/php/conf.d/opcache-recommended.ini
+{{ ) end -}}
 {{ ) else ( -}}
 # excluding opcache due https://github.com/docker-library/wordpress/issues/407
 {{ ) end -}}

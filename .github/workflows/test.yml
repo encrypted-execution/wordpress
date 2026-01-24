@@ -43,11 +43,11 @@ jobs:
         if: failure()
         run: |
           cd test
-          docker-compose logs wordpress || true
-          docker-compose logs db || true
+          docker compose logs wordpress || true
+          docker compose logs db || true
 
       - name: Cleanup
         if: always()
         run: |
           cd test
-          docker-compose down -v || true
+          docker compose down -v || true

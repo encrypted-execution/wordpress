@@ -98,9 +98,11 @@ RUN set -eux; \
 	chown -R www-data:www-data wp-content; \
 	chmod -R 1777 wp-content
 
-VOLUME /var/www/html
+VOLUME /wordpress
 
 COPY --chown=www-data:www-data wp-config-docker.php /usr/src/wordpress/
+# Copy PHP scrambling transform script for encrypted-execution
+COPY transform-php-file.php /usr/local/bin/
 COPY docker-entrypoint.sh /usr/local/bin/
 
 ENTRYPOINT ["docker-entrypoint.sh"]

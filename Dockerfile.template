@@ -234,11 +234,15 @@ RUN set -ex; \
 	wp --allow-root --version
 {{ ) end -}}
 
-VOLUME /var/www/html
+VOLUME /wordpress
 
 {{ if env.version != "cli" then ( -}}
 COPY --chown=www-data:www-data wp-config-docker.php /usr/src/wordpress/
 {{ ) else "" end -}}
+{{ if is_alpine then "" else ( -}}
+# Copy PHP scrambling transform script for encrypted-execution
+COPY transform-php-file.php /usr/local/bin/
+{{ ) end -}}
 COPY docker-entrypoint.sh /usr/local/bin/
 
 ENTRYPOINT ["docker-entrypoint.sh"]

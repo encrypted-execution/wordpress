@@ -78,9 +78,16 @@ Visit http://localhost:8080 to complete WordPress installation.
 
 WordPress files and uploads need persistent storage for production use.
 
+### Important: WordPress Mount Point
+
+**WordPress files should be mounted at `/wordpress`** in the container. The container will handle symlinking or copying files to `/var/www/html` (Apache's document root) based on the `SCRAMBLE_ON_START` setting:
+
+- **When `SCRAMBLE_ON_START=false`**: Creates a symlink from `/var/www/html` to `/wordpress` (files remain unmodified)
+- **When `SCRAMBLE_ON_START=true`**: Deep-copies `/wordpress` to `/var/www/html` and scrambles all PHP files (original files in `/wordpress` remain untouched)
+
 ### Auto-Populate WordPress Files (Recommended)
 
-Mount an **empty directory** or Docker volume at `/var/www/html` and WordPress will automatically populate it with default files on first startup:
+Mount an **empty directory** or Docker volume at `/wordpress` and WordPress will automatically populate it with default files on first startup:
 
 ```bash
 # Using a Docker volume (recommended)
@@ -94,7 +101,7 @@ docker run -d \
   -e WORDPRESS_DB_USER=wordpress \
   -e WORDPRESS_DB_PASSWORD=password \
   -e WORDPRESS_DB_NAME=wordpress \
-  -v wordpress-files:/var/www/html \
+  -v wordpress-files:/wordpress \
   ghcr.io/encrypted-execution/wordpress:latest
 
 # Or using a host directory
@@ -108,15 +115,16 @@ docker run -d \
   -e WORDPRESS_DB_USER=wordpress \
   -e WORDPRESS_DB_PASSWORD=password \
   -e WORDPRESS_DB_NAME=wordpress \
-  -v ./wordpress-data:/var/www/html \
+  -v ./wordpress-data:/wordpress \
   ghcr.io/encrypted-execution/wordpress:latest
 ```
 
 **What happens on first startup:**
-- The container detects the empty `/var/www/html` directory
+- The container detects the empty `/wordpress` directory
 - WordPress core files are automatically copied from `/usr/src/wordpress`
 - Your mounted directory is now populated and ready to use
 - Subsequent restarts reuse existing files (no re-copy)
+- Based on `SCRAMBLE_ON_START`, files are either symlinked or copied to `/var/www/html`
 
 ### Mount Existing WordPress Installation
 
@@ -131,7 +139,7 @@ docker run -d \
   -e WORDPRESS_DB_USER=wordpress \
   -e WORDPRESS_DB_PASSWORD=password \
   -e WORDPRESS_DB_NAME=wordpress \
-  -v /path/to/your/wordpress:/var/www/html \
+  -v /path/to/your/wordpress:/wordpress \
   ghcr.io/encrypted-execution/wordpress:latest
 ```
 
@@ -148,10 +156,10 @@ docker run -d \
   -e WORDPRESS_DB_USER=wordpress \
   -e WORDPRESS_DB_PASSWORD=password \
   -e WORDPRESS_DB_NAME=wordpress \
-  -v wordpress-files:/var/www/html \
-  -v wordpress-plugins:/var/www/html/wp-content/plugins \
-  -v wordpress-themes:/var/www/html/wp-content/themes \
-  -v wordpress-uploads:/var/www/html/wp-content/uploads \
+  -v wordpress-files:/wordpress \
+  -v wordpress-plugins:/wordpress/wp-content/plugins \
+  -v wordpress-themes:/wordpress/wp-content/themes \
+  -v wordpress-uploads:/wordpress/wp-content/uploads \
   ghcr.io/encrypted-execution/wordpress:latest
 ```
 
@@ -186,7 +194,7 @@ docker run -d \
   -e WORDPRESS_DB_USER=wordpress \
   -e WORDPRESS_DB_PASSWORD=password \
   -e WORDPRESS_DB_NAME=wordpress \
-  -v wordpress-files:/var/www/html \
+  -v wordpress-files:/wordpress \
   ghcr.io/encrypted-execution/wordpress:latest
 ```
 
@@ -204,7 +212,7 @@ docker run -d \
   -e WORDPRESS_DB_USER=wordpress \
   -e WORDPRESS_DB_PASSWORD=password \
   -e WORDPRESS_DB_NAME=wordpress \
-  -v wordpress-files:/var/www/html \
+  -v wordpress-files:/wordpress \
   ghcr.io/encrypted-execution/wordpress:latest
 ```
 
@@ -220,16 +228,18 @@ docker run -d \
   -e WORDPRESS_DB_USER=wordpress \
   -e WORDPRESS_DB_PASSWORD=password \
   -e WORDPRESS_DB_NAME=wordpress \
-  -v wordpress-files:/var/www/html \
+  -v wordpress-files:/wordpress \
   ghcr.io/encrypted-execution/wordpress:latest
 ```
 
 **Important Notes:**
-- Scrambling happens at PHP parser level, not on your WordPress files
-- WordPress files remain readable on disk
-- PHP execution is protected through symbol scrambling
+- When `SCRAMBLE_ON_START=true`, WordPress files are deep-copied from `/wordpress` to `/var/www/html` and all PHP files are scrambled
+- Original files in `/wordpress` remain untouched and readable
+- Scrambling replaces PHP keywords in the source code with scrambled equivalents
+- PHP execution uses the scrambled parser for additional protection
+- When `SCRAMBLE_ON_START=false`, files are symlinked (no copying or scrambling)
 - Performance impact is minimal
-- Switch between modes by changing `SCRAMBLE_ON_START` value
+- Switch between modes by changing `SCRAMBLE_ON_START` value and restarting the container
 
 ## Architecture
 
@@ -302,7 +312,7 @@ services:
       WORDPRESS_DB_PASSWORD: wordpress
       WORDPRESS_DB_NAME: wordpress
     volumes:
-      - wordpress_data:/var/www/html
+      - wordpress_data:/wordpress
     depends_on:
       - db
     networks:
@@ -358,7 +368,7 @@ services:
   wordpress:
     env_file: .env
     volumes:
-      - wordpress_data:/var/www/html
+      - wordpress_data:/wordpress
 ```
 
 ## Environment Variables

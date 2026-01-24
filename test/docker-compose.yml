@@ -21,10 +21,12 @@ services:
       WORDPRESS_DB_NAME: wordpress
     volumes:
       # Mount for WordPress files (will auto-populate on first start)
-      - wordpress_data:/var/www/html
+      # When SCRAMBLE_ON_START=false: symlinked to /var/www/html
+      # When SCRAMBLE_ON_START=true: deep-copied and scrambled to /var/www/html
+      - wordpress_data:/wordpress
 
       # Alternative: Use host directory for easier file access
-      # - ./wordpress-files:/var/www/html
+      # - ./wordpress-files:/wordpress
     depends_on:
       - db
     networks:

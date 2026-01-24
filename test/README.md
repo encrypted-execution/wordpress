@@ -8,6 +8,13 @@ The `test-wordpress.sh` script provides comprehensive testing for both scrambled
 
 ### What It Tests
 
+**Auto-Population Test**:
+- ✓ Empty volume at `/wordpress` is automatically populated
+- ✓ Essential WordPress files exist (index.php, wp-config-sample.php)
+- ✓ Core directories exist (wp-admin, wp-content)
+- ✓ Complete file count validates full installation (3000+ files)
+- ✓ Entrypoint logs confirm auto-population
+
 **Non-Scrambled Mode (`SCRAMBLE_ON_START=false`)**:
 - ✓ Creates symlink from `/var/www/html` to `/wordpress`
 - ✓ Symlink points to correct target
@@ -126,7 +133,26 @@ docker-compose down -v
 
 ## Continuous Integration
 
-These tests can be integrated into CI/CD pipelines:
+These tests are automatically run in GitHub Actions on every push and pull request.
+
+### GitHub Actions Workflows
+
+**Test Workflow (`.github/workflows/test.yml`)**:
+- Runs on every push and pull request
+- Builds WordPress PHP base image
+- Builds WordPress image
+- Runs full test suite
+- Reports test results
+
+**Publish Workflow (`.github/workflows/publish.yml`)**:
+- Runs on pushes to main branch and version tags
+- Builds and publishes WordPress PHP base image to GitHub Container Registry
+- Builds and publishes WordPress images (latest and beta variants)
+- Supports multi-platform builds (amd64, arm64)
+- Runs tests against published images
+- Uses layer caching for faster builds
+
+### Running Tests in Your Own CI/CD
 
 ```yaml
 # Example GitHub Actions workflow

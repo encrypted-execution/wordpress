@@ -119,6 +119,93 @@ test_wordpress_response() {
     return 0
 }
 
+test_auto_populate() {
+    log_info "========================================="
+    log_info "Testing Auto-Population of Empty Directory"
+    log_info "========================================="
+
+    # Ensure we start with a clean slate
+    docker-compose down -v >/dev/null 2>&1 || true
+
+    # Set SCRAMBLE_ON_START=false for this test
+    sed -i.bak 's/SCRAMBLE_ON_START: "true"/SCRAMBLE_ON_START: "false"/' docker-compose.yml
+
+    # Start containers (this will create an empty wordpress_data volume)
+    log_info "Starting containers with empty /wordpress volume..."
+    docker-compose up -d
+
+    # Wait for WordPress
+    if ! wait_for_wordpress; then
+        test_fail "WordPress failed to start"
+        docker-compose logs wordpress | tail -20
+        return 1
+    fi
+
+    # Check that /wordpress now contains WordPress files
+    log_info "Verifying /wordpress was auto-populated..."
+
+    # Check for index.php
+    local has_index=$(docker exec test-wordpress-1 bash -c "[ -f /wordpress/index.php ] && echo 'yes' || echo 'no'")
+    if [ "$has_index" = "yes" ]; then
+        test_pass "index.php exists in /wordpress"
+    else
+        test_fail "index.php not found in /wordpress"
+    fi
+
+    # Check for wp-config-sample.php
+    local has_config=$(docker exec test-wordpress-1 bash -c "[ -f /wordpress/wp-config-sample.php ] && echo 'yes' || echo 'no'")
+    if [ "$has_config" = "yes" ]; then
+        test_pass "wp-config-sample.php exists in /wordpress"
+    else
+        test_fail "wp-config-sample.php not found in /wordpress"
+    fi
+
+    # Check for wp-admin directory
+    local has_admin=$(docker exec test-wordpress-1 bash -c "[ -d /wordpress/wp-admin ] && echo 'yes' || echo 'no'")
+    if [ "$has_admin" = "yes" ]; then
+        test_pass "wp-admin directory exists in /wordpress"
+    else
+        test_fail "wp-admin directory not found in /wordpress"
+    fi
+
+    # Check for wp-content directory
+    local has_content=$(docker exec test-wordpress-1 bash -c "[ -d /wordpress/wp-content ] && echo 'yes' || echo 'no'")
+    if [ "$has_content" = "yes" ]; then
+        test_pass "wp-content directory exists in /wordpress"
+    else
+        test_fail "wp-content directory not found in /wordpress"
+    fi
+
+    # Count total files to ensure directory was properly populated
+    local file_count=$(docker exec test-wordpress-1 bash -c "find /wordpress -type f | wc -l" | tr -d ' ')
+    log_info "Total files in /wordpress: $file_count"
+
+    if [ "$file_count" -gt 100 ] 2>/dev/null; then
+        test_pass "Directory properly populated with WordPress files ($file_count files)"
+    else
+        test_fail "Directory appears incomplete (only $file_count files)"
+    fi
+
+    # Check logs for auto-population message
+    log_info "Checking container logs..."
+    local logs=$(docker-compose logs wordpress 2>&1)
+
+    if echo "$logs" | grep -q "WordPress not found in /wordpress - copying now"; then
+        test_pass "Entrypoint detected empty directory and initiated copy"
+    else
+        test_fail "Auto-population message not found in logs"
+    fi
+
+    if echo "$logs" | grep -q "Complete! WordPress has been successfully copied to /wordpress"; then
+        test_pass "Auto-population completed successfully"
+    else
+        test_fail "Auto-population completion message not found in logs"
+    fi
+
+    # Cleanup
+    cleanup
+}
+
 test_non_scrambled_mode() {
     log_info "========================================="
     log_info "Testing Non-Scrambled Mode"
@@ -292,6 +379,8 @@ main() {
     cleanup
 
     # Run tests
+    test_auto_populate || true
+    echo ""
     test_non_scrambled_mode || true
     echo ""
     test_scrambled_mode || true

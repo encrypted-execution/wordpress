@@ -132,13 +132,13 @@ jobs:
         run: |
           docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_WORDPRESS }}:latest
 
-      - name: Update docker compose to use published image
+      - name: Update docker-compose.yml to use published image
         run: |
           cd test
-          sed -i.bak 's|build:|#build:|' docker compose.yml
-          sed -i 's|context: ../latest/php8.5/apache|#context: ../latest/php8.5/apache|' docker compose.yml
-          sed -i 's|dockerfile: Dockerfile|#dockerfile: Dockerfile|' docker compose.yml
-          sed -i 's|# image: ghcr.io/encrypted-execution/wordpress:latest|image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_WORDPRESS }}:latest|' docker compose.yml
+          sed -i.bak 's|build:|#build:|' docker-compose.yml
+          sed -i 's|context: ../latest/php8.5/apache|#context: ../latest/php8.5/apache|' docker-compose.yml
+          sed -i 's|dockerfile: Dockerfile|#dockerfile: Dockerfile|' docker-compose.yml
+          sed -i 's|# image: ghcr.io/encrypted-execution/wordpress:latest|image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_WORDPRESS }}:latest|' docker-compose.yml
 
       - name: Run tests against published image
         run: |

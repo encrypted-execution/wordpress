@@ -370,8 +370,8 @@ main() {
     log_info "============================================="
 
     # Ensure we're in the test directory
-    if [ ! -f "docker compose.yml" ]; then
-        log_error "docker compose.yml not found. Run this script from the test/ directory"
+    if [ ! -f "docker-compose.yml" ]; then
+        log_error "docker-compose.yml not found. Run this script from the test/ directory"
         exit 1
     fi
 
@@ -385,9 +385,9 @@ main() {
     echo ""
     test_scrambled_mode || true
 
-    # Restore docker compose.yml
-    if [ -f "docker compose.yml.bak" ]; then
-        mv docker compose.yml.bak docker compose.yml
+    # Restore docker-compose.yml
+    if [ -f "docker-compose.yml.bak" ]; then
+        mv docker-compose.yml.bak docker-compose.yml
     fi
 
     # Print summary

@@ -1,9 +1,6 @@
 {
   "beta": {
     "phpVersions": [
-      "8.2",
-      "8.3",
-      "8.4",
       "8.5"
     ],
     "sha1": "256dda5bb6a43aecd806b7a62528f442c06e6c25",
@@ -17,9 +14,6 @@
   },
   "cli": {
     "phpVersions": [
-      "8.2",
-      "8.3",
-      "8.4",
       "8.5"
     ],
     "sha512": "4bc43d220373fc65bf0f751ab0d0f13620b85b6c52c92ebe20b7cbbf99e48218addb71f46fb8b83e513609936a31d5ea0ad12f0d1cd696a4e8c2023c2f1dd6e5",
@@ -30,9 +24,6 @@
   },
   "latest": {
     "phpVersions": [
-      "8.2",
-      "8.3",
-      "8.4",
       "8.5"
     ],
     "sha1": "256dda5bb6a43aecd806b7a62528f442c06e6c25",

@@ -168,13 +168,23 @@ if [[ "$1" == apache2* ]] || [ "$1" = 'php-fpm' ]; then
 			tmpfile="${phpfile}.scrambled.tmp"
 
 			# Transform the PHP file using token-aware transformer with VANILLA PHP
-			if /usr/local/bin/php-vanilla /usr/local/bin/token-aware-transformer.php "$phpfile" "$tmpfile" "$DICT_FILE" 2>&1; then
+			# Capture both stdout and stderr for detailed error logging
+			transform_output=$(/usr/local/bin/php-vanilla /usr/local/bin/token-aware-transformer.php "$phpfile" "$tmpfile" "$DICT_FILE" 2>&1)
+			transform_exit=$?
+
+			if [ $transform_exit -eq 0 ]; then
 				# Replace original with scrambled version
 				mv "$tmpfile" "$phpfile"
 				SCRAMBLE_SUCCESS=$((SCRAMBLE_SUCCESS + 1))
 			else
-				# Scrambling failure is critical - exit immediately
-				echo >&2 "ERROR: Failed to scramble $phpfile"
+				# Scrambling failure is critical - exit immediately with detailed error info
+				echo >&2 "=========================================="
+				echo >&2 "ERROR: Failed to transform file: $phpfile"
+				echo >&2 "Exit code: $transform_exit"
+				echo >&2 "=========================================="
+				echo >&2 "Transformer output:"
+				echo >&2 "$transform_output"
+				echo >&2 "=========================================="
 				echo >&2 "ERROR: This is a critical failure - cannot continue"
 				rm -f "$tmpfile"
 				exit 1

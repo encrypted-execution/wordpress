@@ -45,7 +45,7 @@ cleanup() {
 }
 
 wait_for_wordpress() {
-    local max_attempts=30
+    local max_attempts=${1:-30}  # Default 30 attempts (60 seconds), but can be overridden
     local attempt=0
 
     log_info "Waiting for WordPress to be ready..."
@@ -330,10 +330,10 @@ test_scrambled_mode() {
             sleep 2
         done
 
-        # Wait for PHP recompilation to complete (this takes ~30-40 seconds)
+        # Wait for PHP recompilation to complete (this can take 1-2 minutes)
         log_info "Waiting for PHP interpreter recompilation..."
         local recompile_wait=0
-        local max_recompile_wait=25  # 25 * 2 = 50 seconds
+        local max_recompile_wait=60  # 60 * 2 = 120 seconds (2 minutes)
         while [ $recompile_wait -lt $max_recompile_wait ]; do
             logs=$(docker compose logs wordpress 2>&1)
 
@@ -351,8 +351,8 @@ test_scrambled_mode() {
             sleep 2
         done
 
-        # Give a bit more time for Apache to start
-        sleep 10
+        # Give more time for Apache to start and load recompiled PHP modules
+        sleep 20
     fi
 
     # Check if container is running or exited
@@ -400,8 +400,8 @@ test_scrambled_mode() {
     # If we reach here, dictionary exists - continue with normal scrambled mode tests
     log_info "Dictionary found - testing scrambled WordPress functionality..."
 
-    # Wait for WordPress to be ready
-    if ! wait_for_wordpress; then
+    # Wait for WordPress to be ready (longer timeout for scrambled mode: 90 attempts = 3 minutes)
+    if ! wait_for_wordpress 90; then
         test_fail "WordPress failed to start with dictionary present"
         docker compose logs wordpress | tail -20
         return 1

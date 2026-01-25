@@ -149,17 +149,26 @@ if [[ "$1" == apache2* ]] || [ "$1" = 'php-fpm' ]; then
 
 		echo >&2 "Scrambling PHP files using dictionary: $DICT_FILE"
 
+		# CRITICAL: Save vanilla PHP binary before first recompilation
+		# The transformer needs vanilla PHP to run, but we're about to recompile PHP
+		if [ ! -f "/usr/local/bin/php-vanilla" ]; then
+			echo >&2 "Saving vanilla PHP binary for transformer..."
+			cp "/usr/local/bin/php" "/usr/local/bin/php-vanilla"
+			chmod +x "/usr/local/bin/php-vanilla"
+		fi
+
 		# Track scrambling failures
 		SCRAMBLE_FAILURES=0
 		SCRAMBLE_SUCCESS=0
 
 		# Find all .php files and transform them
+		# IMPORTANT: Use php-vanilla to run transformer, not the potentially-recompiled php
 		find "$WORDPRESS_TARGET" -type f -name "*.php" | while read -r phpfile; do
 			# Create a temporary file for the transformed content
 			tmpfile="${phpfile}.scrambled.tmp"
 
-			# Transform the PHP file using token-aware transformer
-			if /usr/local/bin/token-aware-transformer.php "$phpfile" "$tmpfile" "$DICT_FILE" 2>&1; then
+			# Transform the PHP file using token-aware transformer with VANILLA PHP
+			if /usr/local/bin/php-vanilla /usr/local/bin/token-aware-transformer.php "$phpfile" "$tmpfile" "$DICT_FILE" 2>&1; then
 				# Replace original with scrambled version
 				mv "$tmpfile" "$phpfile"
 				SCRAMBLE_SUCCESS=$((SCRAMBLE_SUCCESS + 1))

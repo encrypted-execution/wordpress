@@ -309,8 +309,29 @@ test_scrambled_mode() {
             sleep 2
         done
 
-        # Give a bit more time for WordPress to start after dictionary generation
-        sleep 5
+        # Wait for PHP recompilation to complete (this takes ~30-40 seconds)
+        log_info "Waiting for PHP recompilation to complete..."
+        local recompile_wait=0
+        local max_recompile_wait=25  # 25 * 2 = 50 seconds
+        while [ $recompile_wait -lt $max_recompile_wait ]; do
+            logs=$(docker compose logs wordpress 2>&1)
+
+            if echo "$logs" | grep -q "PHP recompilation complete"; then
+                log_info "PHP recompilation completed!"
+                break
+            fi
+
+            if echo "$logs" | grep -qi "ERROR.*recompil"; then
+                log_error "Error occurred during PHP recompilation"
+                break
+            fi
+
+            recompile_wait=$((recompile_wait + 1))
+            sleep 2
+        done
+
+        # Give a bit more time for Apache to start
+        sleep 10
     fi
 
     # Check if container is running or exited

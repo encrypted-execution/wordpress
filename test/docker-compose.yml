@@ -4,7 +4,7 @@ services:
       #context: ../latest/php8.5/apache
       #dockerfile: Dockerfile
     # Or use pre-built image:
-    image: test-wordpress:local
+    image: test-wordpress:latest
     ports:
       - "8080:80"
     environment:

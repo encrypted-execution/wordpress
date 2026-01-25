@@ -145,10 +145,6 @@ RUN mkdir -p /usr/local/encrypted-execution /var/lib/encrypted-execution
 # Copy scrambler binary
 COPY php-scrambler /usr/local/bin/php-scrambler
 
-# Copy transform scripts (both PHP and Python versions)
-COPY scripts/transform-php-file.php /usr/local/bin/transform-php-file.php
-COPY scripts/transform-php.py /usr/local/bin/transform-php.py
-
 # Copy runtime scripts
 COPY scripts/run-scrambler.sh /usr/local/encrypted-execution/run-scrambler.sh
 COPY scripts/recompile-php.sh /usr/local/encrypted-execution/recompile-php.sh
@@ -156,11 +152,11 @@ COPY scripts/install-pear-scrambled.sh /usr/local/encrypted-execution/install-pe
 
 # Ensure all scripts are executable
 RUN chmod +x /usr/local/bin/php-scrambler \
-    /usr/local/bin/transform-php-file.php \
-    /usr/local/bin/transform-php.py \
     /usr/local/encrypted-execution/run-scrambler.sh \
     /usr/local/encrypted-execution/recompile-php.sh \
     /usr/local/encrypted-execution/install-pear-scrambled.sh
+
+# Note: token-aware-transformer.php is inherited from the base PHP image
 
 # Metadata
 LABEL maintainer="Encrypted Execution <info@encrypted-execution.com>"

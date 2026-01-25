@@ -158,8 +158,8 @@ if [[ "$1" == apache2* ]] || [ "$1" = 'php-fpm' ]; then
 			# Create a temporary file for the transformed content
 			tmpfile="${phpfile}.scrambled.tmp"
 
-			# Transform the PHP file
-			if php /usr/local/bin/transform-php-file.php "$phpfile" "$tmpfile" "$DICT_FILE" 2>&1; then
+			# Transform the PHP file using token-aware transformer
+			if /usr/local/bin/token-aware-transformer.php "$phpfile" "$tmpfile" "$DICT_FILE" 2>&1; then
 				# Replace original with scrambled version
 				mv "$tmpfile" "$phpfile"
 				SCRAMBLE_SUCCESS=$((SCRAMBLE_SUCCESS + 1))

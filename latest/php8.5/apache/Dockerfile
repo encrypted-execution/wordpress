@@ -72,7 +72,6 @@ RUN set -eux; \
 	rm wordpress.tar.gz; \
 	\
 # https://wordpress.org/support/article/htaccess/
-	[ ! -e /usr/src/wordpress/.htaccess ]; \
 	{ \
 		echo '# BEGIN WordPress'; \
 		echo ''; \
@@ -90,10 +89,10 @@ RUN set -eux; \
 	chown -R www-data:www-data /usr/src/wordpress; \
 # pre-create wp-content (and single-level children) for folks who want to bind-mount themes, etc so permissions are pre-created properly instead of root:root
 # wp-content/cache: https://github.com/docker-library/wordpress/issues/534#issuecomment-705733507
-	mkdir wp-content; \
+	mkdir -p wp-content; \
 	for dir in /usr/src/wordpress/wp-content/*/ cache; do \
 		dir="$(basename "${dir%/}")"; \
-		mkdir "wp-content/$dir"; \
+		mkdir -p "wp-content/$dir"; \
 	done; \
 	chown -R www-data:www-data wp-content; \
 	chmod -R 1777 wp-content
@@ -101,8 +100,6 @@ RUN set -eux; \
 VOLUME /wordpress
 
 COPY --chown=www-data:www-data wp-config-docker.php /usr/src/wordpress/
-# Copy PHP scrambling transform script for encrypted-execution
-COPY transform-php-file.php /usr/local/bin/
 COPY docker-entrypoint.sh /usr/local/bin/
 
 ENTRYPOINT ["docker-entrypoint.sh"]

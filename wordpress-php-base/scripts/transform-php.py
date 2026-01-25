@@ -32,10 +32,22 @@ def transform_php_file(input_file, output_file, dict_file):
         print(f"Error: Input file not found: {input_file}", file=sys.stderr)
         return False
 
-    # Transform keywords (only multi-character ones, not operators)
+    # PHP type names that should NOT be transformed
+    # These are used in type declarations and must remain as-is
+    TYPE_NAMES = {
+        'int', 'float', 'string', 'bool', 'array', 'object',
+        'callable', 'iterable', 'void', 'mixed', 'never',
+        'null', 'false', 'true', 'self', 'parent', 'static'
+    }
+
+    # Transform keywords (only multi-character ones, not operators or type names)
     for original, scrambled in dictionary.items():
         # Skip single-character tokens (operators)
         if len(original) == 1:
+            continue
+
+        # Skip PHP type names - they must not be scrambled
+        if original.lower() in TYPE_NAMES:
             continue
 
         # Use word boundaries to match whole words only

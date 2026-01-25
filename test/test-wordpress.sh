@@ -286,17 +286,17 @@ test_scrambled_mode() {
     local logs=$(docker compose logs wordpress 2>&1)
 
     if echo "$logs" | grep -q "Scrambling dictionary not found - generating now"; then
-        log_info "Dictionary generation detected - this will take ~40 seconds..."
-        log_info "Waiting for PHP scrambler and recompilation to complete..."
+        log_info "Scrambling detected - this will take several minutes..."
+        log_info "Waiting for dictionary generation, file transformation, and PHP recompilation..."
 
-        # Wait for dictionary generation and PHP recompilation (up to 90 seconds)
+        # Wait for dictionary generation (up to 60 seconds)
         local wait_attempt=0
-        local max_wait=45  # 45 * 2 = 90 seconds
+        local max_wait=30  # 30 * 2 = 60 seconds
         while [ $wait_attempt -lt $max_wait ]; do
             logs=$(docker compose logs wordpress 2>&1)
 
             if echo "$logs" | grep -q "Dictionary generated successfully"; then
-                log_info "Dictionary generation completed!"
+                log_info "Dictionary generated!"
                 break
             fi
 
@@ -309,8 +309,29 @@ test_scrambled_mode() {
             sleep 2
         done
 
+        # Wait for WordPress file transformation to complete (this takes ~2-3 minutes for all files)
+        log_info "Waiting for WordPress files to be transformed..."
+        local transform_wait=0
+        local max_transform_wait=90  # 90 * 2 = 180 seconds (3 minutes)
+        while [ $transform_wait -lt $max_transform_wait ]; do
+            logs=$(docker compose logs wordpress 2>&1)
+
+            if echo "$logs" | grep -q "Successfully scrambled PHP files"; then
+                log_info "WordPress files transformed!"
+                break
+            fi
+
+            if echo "$logs" | grep -qi "ERROR.*scrambl\|Failed to scramble"; then
+                log_error "Error occurred during file transformation"
+                break
+            fi
+
+            transform_wait=$((transform_wait + 1))
+            sleep 2
+        done
+
         # Wait for PHP recompilation to complete (this takes ~30-40 seconds)
-        log_info "Waiting for PHP recompilation to complete..."
+        log_info "Waiting for PHP interpreter recompilation..."
         local recompile_wait=0
         local max_recompile_wait=25  # 25 * 2 = 50 seconds
         while [ $recompile_wait -lt $max_recompile_wait ]; do

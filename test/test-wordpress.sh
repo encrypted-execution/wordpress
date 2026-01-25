@@ -321,9 +321,10 @@ test_scrambled_mode() {
     logs=$(docker compose logs wordpress 2>&1)
 
     # Check for critical errors that should cause failure
-    local has_critical_error=$(echo "$logs" | grep -c "ERROR: Dictionary file still not found after generation attempt" || echo "0")
+    local has_critical_error=$(echo "$logs" | grep -c "ERROR: Dictionary file still not found after generation attempt" 2>/dev/null || echo "0")
+    has_critical_error=$(echo "$has_critical_error" | tr -d '\n\r' | xargs)
 
-    if [ "$has_critical_error" -gt 0 ]; then
+    if [ "$has_critical_error" -gt 0 ] 2>/dev/null; then
         # Dictionary missing - this is expected in test environment
         log_info "Dictionary not found - verifying fail-fast behavior..."
 

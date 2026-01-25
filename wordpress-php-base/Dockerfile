@@ -149,9 +149,11 @@ COPY php-scrambler /usr/local/bin/php-scrambler
 COPY scripts/run-scrambler.sh /usr/local/encrypted-execution/run-scrambler.sh
 COPY scripts/recompile-php.sh /usr/local/encrypted-execution/recompile-php.sh
 COPY scripts/install-pear-scrambled.sh /usr/local/encrypted-execution/install-pear-scrambled.sh
+COPY scripts/transform-php.py /usr/local/bin/transform-php.py
 
 # Ensure all scripts are executable
 RUN chmod +x /usr/local/bin/php-scrambler \
+    /usr/local/bin/transform-php.py \
     /usr/local/encrypted-execution/run-scrambler.sh \
     /usr/local/encrypted-execution/recompile-php.sh \
     /usr/local/encrypted-execution/install-pear-scrambled.sh

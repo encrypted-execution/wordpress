@@ -81,12 +81,13 @@ echo
 echo "Verifying installation..."
 php --version
 
-# Install PEAR with scrambled PHP
-if [ -x "$ENCRYPTED_EXECUTION_PATH/install-pear-scrambled.sh" ]; then
-    echo
-    echo "Installing PEAR with scrambled PHP..."
-    $ENCRYPTED_EXECUTION_PATH/install-pear-scrambled.sh
-fi
+# Skip PEAR transformation for WordPress (WordPress doesn't use PEAR)
+# If PEAR transformation is needed in the future, uncomment the following:
+# if [ -x "$ENCRYPTED_EXECUTION_PATH/install-pear-scrambled.sh" ]; then
+#     echo
+#     echo "Installing PEAR with scrambled PHP..."
+#     $ENCRYPTED_EXECUTION_PATH/install-pear-scrambled.sh
+# fi
 
 echo
 echo "=================================================="

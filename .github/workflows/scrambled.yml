@@ -1,0 +1,36 @@
+name: scrambled-wordpress
+
+# Validates the drop-in scrambled WordPress image (scrambled/): builds it with
+# all scrambling factors, boots it with mariadb, installs WordPress over HTTP,
+# and checks the running site (front page, admin, REST) with zero PHP fatals.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scrambled/**'
+      - '.github/workflows/scrambled.yml'
+  pull_request:
+    paths:
+      - 'scrambled/**'
+      - '.github/workflows/scrambled.yml'
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Full scrambled WordPress (all factors)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build, boot, install and verify WordPress under the dialect
+        working-directory: scrambled
+        env:
+          SCRAMBLE_FACTORS: all
+          SCRAMBLE_SEED: ci-${{ github.run_id }}
+          SCRAMBLE_ON_START: 'true'
+        run: ./test.sh

@@ -1,5 +1,7 @@
 # Scrambled WordPress
 
+[![scrambled-wordpress](https://github.com/encrypted-execution/wordpress/actions/workflows/scrambled.yml/badge.svg)](https://github.com/encrypted-execution/wordpress/actions/workflows/scrambled.yml)
+
 A drop-in `php:8.3-apache` image that compiles a **per-build scrambled PHP
 dialect** into the interpreter and runs a full, unmodified WordPress on top of
 it. The Zend lexer is patched at build time so the interpreter understands only

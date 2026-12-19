@@ -1,5 +1,7 @@
 # WordPress with Encrypted-Execution PHP
 
+[![scrambled-wordpress](https://github.com/encrypted-execution/wordpress/actions/workflows/scrambled.yml/badge.svg)](https://github.com/encrypted-execution/wordpress/actions/workflows/scrambled.yml)
+
 ## Maintained by: [Archis Gore](https://github.com/archisgore)
 
 This is a specialized WordPress Docker image built on **Encrypted-Execution PHP**, providing parser-level protection through symbol scrambling while maintaining full WordPress compatibility.

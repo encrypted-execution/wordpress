@@ -138,6 +138,26 @@ RUN set -ex; \
 	php -m | grep -q zip; \
 	php -m | grep -q imagick
 
+# Install runtime scrambling tools for encrypted-execution
+# These tools enable runtime token scrambling and PHP recompilation
+RUN mkdir -p /usr/local/encrypted-execution /var/lib/encrypted-execution
+
+# Copy scrambler binary
+COPY php-scrambler /usr/local/bin/php-scrambler
+
+# Copy runtime scripts
+COPY scripts/run-scrambler.sh /usr/local/encrypted-execution/run-scrambler.sh
+COPY scripts/recompile-php.sh /usr/local/encrypted-execution/recompile-php.sh
+COPY scripts/install-pear-scrambled.sh /usr/local/encrypted-execution/install-pear-scrambled.sh
+
+# Ensure all scripts are executable
+RUN chmod +x /usr/local/bin/php-scrambler \
+    /usr/local/encrypted-execution/run-scrambler.sh \
+    /usr/local/encrypted-execution/recompile-php.sh \
+    /usr/local/encrypted-execution/install-pear-scrambled.sh
+
+# Note: token-aware-transformer.php is inherited from the base PHP image
+
 # Metadata
 LABEL maintainer="Encrypted Execution <info@encrypted-execution.com>"
 LABEL description="Encrypted-Execution PHP 8.5 with WordPress extensions"

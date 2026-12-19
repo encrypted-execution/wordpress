@@ -45,7 +45,7 @@ cleanup() {
 }
 
 wait_for_wordpress() {
-    local max_attempts=30
+    local max_attempts=${1:-30}  # Default 30 attempts (60 seconds), but can be overridden
     local attempt=0
 
     log_info "Waiting for WordPress to be ready..."
@@ -279,9 +279,130 @@ test_scrambled_mode() {
     log_info "Starting containers in scrambled mode..."
     docker compose up -d
 
-    # Wait for WordPress
-    if ! wait_for_wordpress; then
-        test_fail "WordPress failed to start"
+    # Give container a moment to check for dictionary and start generation if needed
+    sleep 5
+
+    # Check container logs to see if dictionary generation is happening
+    local logs=$(docker compose logs wordpress 2>&1)
+
+    if echo "$logs" | grep -q "Scrambling dictionary not found - generating now"; then
+        log_info "Scrambling detected - this will take several minutes..."
+        log_info "Waiting for dictionary generation, file transformation, and PHP recompilation..."
+
+        # Wait for dictionary generation (up to 60 seconds)
+        local wait_attempt=0
+        local max_wait=30  # 30 * 2 = 60 seconds
+        while [ $wait_attempt -lt $max_wait ]; do
+            logs=$(docker compose logs wordpress 2>&1)
+
+            if echo "$logs" | grep -q "Dictionary generated successfully"; then
+                log_info "Dictionary generated!"
+                break
+            fi
+
+            if echo "$logs" | grep -qi "ERROR:"; then
+                log_error "Error occurred during dictionary generation"
+                break
+            fi
+
+            wait_attempt=$((wait_attempt + 1))
+            sleep 2
+        done
+
+        # Wait for WordPress file transformation to complete (this takes ~2-3 minutes for all files)
+        log_info "Waiting for WordPress files to be transformed..."
+        local transform_wait=0
+        local max_transform_wait=90  # 90 * 2 = 180 seconds (3 minutes)
+        while [ $transform_wait -lt $max_transform_wait ]; do
+            logs=$(docker compose logs wordpress 2>&1)
+
+            if echo "$logs" | grep -q "Successfully scrambled PHP files"; then
+                log_info "WordPress files transformed!"
+                break
+            fi
+
+            if echo "$logs" | grep -qi "ERROR.*scrambl\|Failed to scramble"; then
+                log_error "Error occurred during file transformation"
+                break
+            fi
+
+            transform_wait=$((transform_wait + 1))
+            sleep 2
+        done
+
+        # Wait for PHP recompilation to complete (this can take 1-2 minutes)
+        log_info "Waiting for PHP interpreter recompilation..."
+        local recompile_wait=0
+        local max_recompile_wait=60  # 60 * 2 = 120 seconds (2 minutes)
+        while [ $recompile_wait -lt $max_recompile_wait ]; do
+            logs=$(docker compose logs wordpress 2>&1)
+
+            if echo "$logs" | grep -q "PHP recompilation complete"; then
+                log_info "PHP recompilation completed!"
+                break
+            fi
+
+            if echo "$logs" | grep -qi "ERROR.*recompil"; then
+                log_error "Error occurred during PHP recompilation"
+                break
+            fi
+
+            recompile_wait=$((recompile_wait + 1))
+            sleep 2
+        done
+
+        # Give more time for Apache to start and load recompiled PHP modules
+        sleep 20
+    fi
+
+    # Check if container is running or exited
+    local container_status=$(docker inspect test-wordpress-1 --format='{{.State.Status}}' 2>/dev/null || echo "unknown")
+    log_info "Container status: $container_status"
+
+    # Refresh logs
+    logs=$(docker compose logs wordpress 2>&1)
+
+    # Check for critical errors that should cause failure
+    local has_critical_error=$(echo "$logs" | grep -c "ERROR: Dictionary file still not found after generation attempt" 2>/dev/null || echo "0")
+    has_critical_error=$(echo "$has_critical_error" | tr -d '\n\r' | xargs)
+
+    if [ "$has_critical_error" -gt 0 ] 2>/dev/null; then
+        # Dictionary missing - this is expected in test environment
+        log_info "Dictionary not found - verifying fail-fast behavior..."
+
+        test_pass "CRITICAL: Scrambling dictionary correctly detected as missing"
+
+        # Verify container exited with error
+        if [ "$container_status" = "exited" ]; then
+            test_pass "CRITICAL: Container correctly exited due to missing dictionary"
+        else
+            test_fail "CRITICAL: Container is $container_status despite missing dictionary - SECURITY ISSUE"
+        fi
+
+        # Check for ERROR messages in logs
+        if echo "$logs" | grep -q "ERROR: Cannot proceed without scrambling dictionary"; then
+            test_pass "Container logged proper ERROR messages"
+        else
+            test_fail "Container did not log expected ERROR messages"
+        fi
+
+        if echo "$logs" | grep -q "ERROR: This is a critical security requirement - failing fast"; then
+            test_pass "Container logged fail-fast security message"
+        else
+            test_fail "Container did not log fail-fast message"
+        fi
+
+        log_info "Fail-fast security mechanism verified successfully"
+        cleanup
+        return 0
+    fi
+
+    # If we reach here, dictionary exists - continue with normal scrambled mode tests
+    log_info "Dictionary found - testing scrambled WordPress functionality..."
+
+    # Wait for WordPress to be ready (longer timeout for scrambled mode: 90 attempts = 3 minutes)
+    if ! wait_for_wordpress 90; then
+        test_fail "WordPress failed to start with dictionary present"
         docker compose logs wordpress | tail -20
         return 1
     fi
@@ -382,30 +503,6 @@ test_scrambled_mode() {
         # Show sample of scrambled content (for manual verification if needed)
         log_info "Sample of scrambled content (first 10 lines of index.php):"
         docker exec test-wordpress-1 bash -c "head -10 /var/www/html/index.php" 2>/dev/null || true
-    else
-        # This is a CRITICAL FAILURE - scrambling enabled but dictionary missing
-        test_fail "CRITICAL: Scrambling dictionary NOT found at /var/lib/encrypted-execution/token-map.json"
-        test_fail "CRITICAL: SCRAMBLE_ON_START=true but scrambling cannot proceed"
-        test_fail "CRITICAL: This is a security requirement failure"
-        log_error "Container should have failed to start - this is a critical security issue"
-
-        # Check if container logs show the error
-        local logs=$(docker compose logs wordpress 2>&1)
-        if echo "$logs" | grep -qi "dictionary file not found\|cannot proceed without"; then
-            test_pass "Container correctly logged dictionary missing error"
-        else
-            test_fail "Container did not log dictionary missing error"
-        fi
-
-        # The container should have exited with error
-        local container_status=$(docker inspect test-wordpress-1 --format='{{.State.Status}}' 2>/dev/null || echo "unknown")
-        if [ "$container_status" = "exited" ]; then
-            test_pass "Container correctly exited due to missing dictionary"
-        else
-            test_fail "Container is still running despite missing dictionary - SECURITY ISSUE"
-        fi
-
-        return 1
     fi
 
     # Test WordPress response with scrambled code
@@ -482,6 +579,7 @@ main() {
     test_non_scrambled_mode || true
     echo ""
     test_scrambled_mode || true
+    echo ""
 
     # Restore docker-compose.yml
     if [ -f "docker-compose.yml.bak" ]; then

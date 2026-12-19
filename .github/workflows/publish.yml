@@ -1,62 +1,54 @@
 name: Build, Test, and Publish Docker Image
 
+# Builds the drop-in scrambled WordPress image (scrambled/), proves it works
+# end-to-end (boot + WordPress install + site checks under the dialect via
+# scrambled/test.sh), and publishes the *exact image that passed the test* to
+# GHCR so it can be pulled as a drop-in replacement for the official wordpress
+# image.
+#
+# NOTE ON SECURITY: a published image bakes ONE dialect that is visible inside
+# the image, so it is a convenience/demo drop-in. For real moving-target
+# protection, build your own image with a private --seed (see scrambled/README).
+
 on:
   push:
     branches:
       - main
     tags:
       - 'v*'
+    paths:
+      - 'scrambled/**'
+      - '.github/workflows/publish.yml'
   workflow_dispatch:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository_owner }}/encrypted-wordpress-php8.5-apache
+  IMAGE_NAME: ${{ github.repository_owner }}/encrypted-wordpress
 
 jobs:
   build-test-and-publish:
-    name: Build, Test, and Publish
+    name: Build, test and publish scrambled WordPress
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write
-
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Set up QEMU for multi-platform builds
-        uses: docker/setup-qemu-action@v3
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build WordPress PHP Base Image locally for testing
-        run: |
-          cd wordpress-php-base
-          docker build --platform linux/amd64 -t ghcr.io/encrypted-execution/encrypted-wordpress-php8.5-apache:latest .
-
-      - name: Build WordPress Image locally for testing
-        run: |
-          cd latest/php8.5/apache
-          docker build --platform linux/amd64 -t test-wordpress:local .
-
-      - name: Run Tests
-        run: |
-          cd test
-          # Update docker-compose.yml to use local test image
-          sed -i.bak 's|build:|#build:|' docker-compose.yml
-          sed -i 's|context: ../latest/php8.5/apache|#context: ../latest/php8.5/apache|' docker-compose.yml
-          sed -i 's|dockerfile: Dockerfile|#dockerfile: Dockerfile|' docker-compose.yml
-          sed -i 's|# image:.*|image: test-wordpress:local|' docker-compose.yml
-
-          # Run test suite
-          ./test-wordpress.sh
-
-      - name: Cleanup test containers
-        if: always()
-        run: |
-          cd test
-          docker compose down -v || true
+      # Builds image scrambled-wordpress:latest via compose, boots it with
+      # mariadb, installs WordPress over HTTP and verifies the running site.
+      - name: Build, boot, install and verify (all factors)
+        working-directory: scrambled
+        env:
+          SCRAMBLE_FACTORS: all
+          SCRAMBLE_SEED: ci-${{ github.run_id }}
+          SCRAMBLE_ON_START: 'true'
+        run: ./test.sh
 
       - name: Log in to Container Registry
         uses: docker/login-action@v3
@@ -65,89 +57,21 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract metadata for base image
-        id: meta-base
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          tags: |
-            type=raw,value=base-latest,enable={{is_default_branch}}
-            type=raw,value=base-${{ github.sha }}
-
-      - name: Build and push WordPress PHP Base Image (multi-platform)
-        uses: docker/build-push-action@v5
-        with:
-          context: ./wordpress-php-base
-          push: true
-          tags: ${{ steps.meta-base.outputs.tags }}
-          labels: ${{ steps.meta-base.outputs.labels }}
-          cache-from: |
-            type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-base-${{ github.sha }}
-            type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-base-latest
-          cache-to: |
-            type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-base-${{ github.sha }},mode=max
-            type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-base-latest,mode=max
-          platforms: linux/amd64,linux/arm64
-
-      - name: Extract metadata for WordPress image
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          tags: |
-            type=ref,event=branch
-            type=ref,event=pr
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=sha,prefix={{branch}}-,format=short
-            type=sha,format=long
-
-      - name: Update Dockerfile to use pushed base image
+      - name: Tag and push the tested image
         run: |
-          cd latest/php8.5/apache
-          sed -i "s|FROM ghcr.io/encrypted-execution/encrypted-wordpress-php8.5-apache:latest|FROM ghcr.io/encrypted-execution/encrypted-wordpress-php8.5-apache:base-latest|g" Dockerfile
+          set -Eeuo pipefail
+          SRC=scrambled-wordpress:latest          # built + tested above
+          BASE=${REGISTRY}/${IMAGE_NAME}
+          SHA=$(git rev-parse --short HEAD)
+          docker tag "$SRC" "${BASE}:latest"
+          docker tag "$SRC" "${BASE}:main-${SHA}"
+          docker push "${BASE}:latest"
+          docker push "${BASE}:main-${SHA}"
+          echo "Published:"
+          echo "  ${BASE}:latest"
+          echo "  ${BASE}:main-${SHA}"
 
-      - name: Build and push WordPress Image (multi-platform)
-        uses: docker/build-push-action@v5
-        with:
-          context: ./latest/php8.5/apache
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: |
-            type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-${{ github.sha }}
-            type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-latest
-          cache-to: |
-            type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-${{ github.sha }},mode=max
-            type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-latest,mode=max
-          platforms: linux/amd64,linux/arm64
-
-      - name: Verify published image (amd64)
-        run: |
-          docker pull --platform linux/amd64 ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
-          docker run --rm --platform linux/amd64 ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest php -v
-          docker run --rm --platform linux/amd64 ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest php -m | grep -E "(mysqli|gd|intl|bcmath|exif|zip)"
-
-      - name: Display published versions
-        run: |
-          echo "✅ Successfully published images with following tags:"
-          echo ""
-          echo "📦 Main WordPress Image:"
-          echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest"
-          echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:main"
-          echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:main-$(git rev-parse --short HEAD)"
-          echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:sha-$(git rev-parse HEAD)"
-          echo ""
-          echo "🏗️  Base PHP Image (with WordPress extensions):"
-          echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:base-latest"
-          echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:base-${{ github.sha }}"
-          echo ""
-          echo "💾 Build Cache:"
-          echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-${{ github.sha }}"
-          echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-latest"
-          echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-base-${{ github.sha }}"
-          echo "  - ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:cache-base-latest"
-          echo ""
-          echo "🖥️  Platforms: linux/amd64, linux/arm64"
+      - name: Cleanup
+        if: always()
+        working-directory: scrambled
+        run: docker compose down -v || true

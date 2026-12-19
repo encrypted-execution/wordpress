@@ -3,12 +3,10 @@ name: scrambled-wordpress
 # Validates the drop-in scrambled WordPress image (scrambled/): builds it with
 # all scrambling factors, boots it with mariadb, installs WordPress over HTTP,
 # and checks the running site (front page, admin, REST) with zero PHP fatals.
+# PR gate for the scrambled/ drop-in. On main, publish.yml runs the same
+# end-to-end test (and then publishes), so this stays on pull_request to avoid
+# building the image twice per main push.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'scrambled/**'
-      - '.github/workflows/scrambled.yml'
   pull_request:
     paths:
       - 'scrambled/**'

@@ -1,6 +1,6 @@
 # Scrambled WordPress
 
-[![scrambled-wordpress](https://github.com/encrypted-execution/wordpress/actions/workflows/scrambled.yml/badge.svg)](https://github.com/encrypted-execution/wordpress/actions/workflows/scrambled.yml)
+[![Build, Test, and Publish](https://github.com/encrypted-execution/wordpress/actions/workflows/publish.yml/badge.svg)](https://github.com/encrypted-execution/wordpress/actions/workflows/publish.yml)
 
 A drop-in `php:8.3-apache` image that compiles a **per-build scrambled PHP
 dialect** into the interpreter and runs a full, unmodified WordPress on top of
@@ -12,16 +12,36 @@ payload, a tampered plugin file) will not parse.
 This is a moving-target / code-diversity defense — the language-layer
 instantiation of the Encrypted Execution thesis — **not** a confidentiality
 boundary. The scrambler and transformer are shared, unchanged, with the toy
-prototype in [`../../scrambled-php/`](../../scrambled-php/).
+prototype in the [`scrambled-php/`](https://github.com/encrypted-execution/php/tree/main/scrambled-php)
+directory of the `encrypted-execution/php` repo.
 
-## Quick start
+## Pull the published image (out-of-the-box drop-in)
+
+CI builds, tests and publishes the image on every change to `main`:
+
+```bash
+docker pull ghcr.io/encrypted-execution/encrypted-wordpress:latest
+```
+
+Use it anywhere you'd use the official `wordpress` image — same
+`WORDPRESS_DB_*` env and port 80. `SCRAMBLE_ON_START=true` (default) serves the
+scrambled dialect; `false` serves vanilla.
+
+> **Security caveat.** A *published* image bakes a single dialect, and its
+> transformer + `token-map.json` live inside the image — so the dialect is
+> recoverable by anyone who can read the image. The prebuilt image is therefore
+> a convenience/demo drop-in. For real moving-target protection, **build your
+> own** image with a private `--seed` (below) so the dialect is unique to your
+> deployment and not published anywhere.
+
+## Quick start (build your own dialect)
 
 ```bash
 # keyword-scrambled WordPress (default), served under the dialect
 docker compose up --build
 
-# full dialect: keywords + operators + symbols + close tag, fixed seed
-SCRAMBLE_FACTORS=all SCRAMBLE_SEED=my-seed docker compose up --build
+# full dialect: keywords + operators + symbols + close tag, fixed PRIVATE seed
+SCRAMBLE_FACTORS=all SCRAMBLE_SEED=my-private-seed docker compose up --build
 
 # open http://localhost:8080  and run the famous 5-minute install
 ```

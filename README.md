@@ -1,6 +1,6 @@
 # WordPress with Encrypted-Execution PHP
 
-[![scrambled-wordpress](https://github.com/encrypted-execution/wordpress/actions/workflows/scrambled.yml/badge.svg)](https://github.com/encrypted-execution/wordpress/actions/workflows/scrambled.yml)
+[![Build, Test, and Publish](https://github.com/encrypted-execution/wordpress/actions/workflows/publish.yml/badge.svg)](https://github.com/encrypted-execution/wordpress/actions/workflows/publish.yml)
 
 ## Maintained by: [Archis Gore](https://github.com/archisgore)
 

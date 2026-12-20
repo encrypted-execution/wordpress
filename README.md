@@ -28,8 +28,9 @@ docker run -d --name ee-wp --network ee-wp -p 8080:80 \
 
 Scrambling is **on by default** (`SCRAMBLE_ON_START=true`). The published image
 is built with all scrambling factors (keywords, operators, symbols, close tag)
-and is `linux/amd64` only (it runs under emulation on Apple Silicon; or build
-your own natively, below).
+and is multi-arch (`linux/amd64` and `linux/arm64`: x86 servers, Apple Silicon,
+ARM servers). Each architecture is built and passes the full test suite
+natively before `:latest` moves.
 
 ### See the defense work
 

@@ -15,8 +15,12 @@ on:
 
 jobs:
   test:
-    name: Full scrambled WordPress (all factors)
-    runs-on: ubuntu-latest
+    name: Full scrambled WordPress (all factors, ${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
       - name: Checkout

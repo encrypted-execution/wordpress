@@ -7,16 +7,19 @@ name: scrambled-wordpress
 # end-to-end test (and then publishes), so this stays on pull_request to avoid
 # building the image twice per main push.
 on:
+  # No path filter: this is a REQUIRED check on main, and a path-filtered
+  # required check never reports on unrelated PRs, blocking them forever.
   pull_request:
-    paths:
-      - 'scrambled/**'
-      - '.github/workflows/scrambled.yml'
   workflow_dispatch:
 
 jobs:
   test:
-    name: Full scrambled WordPress (all factors)
-    runs-on: ubuntu-latest
+    name: Full scrambled WordPress (all factors, ${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
       - name: Checkout

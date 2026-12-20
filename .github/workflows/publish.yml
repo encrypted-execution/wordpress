@@ -42,16 +42,21 @@ jobs:
 
       # Builds image scrambled-wordpress:latest via compose, boots it with
       # mariadb, installs WordPress over HTTP and verifies the running site.
-      - name: Build, boot, install and verify (all factors)
+      # SUCCESS suite (WP renders correct content, no PHP errors in bodies) +
+      # NEGATIVE suite (4 vanilla payloads must not execute) + SELFTEST (the
+      # success suite must fail when transforms are broken).
+      - name: Scrambled (all factors) - success + negative suites + selftest
         working-directory: scrambled
         env:
           SCRAMBLE_FACTORS: all
           SCRAMBLE_SEED: ci-${{ github.run_id }}
           SCRAMBLE_ON_START: 'true'
+          SELFTEST: '1'
         run: ./test.sh
 
-      # The image must also work as an (explicitly unprotected) vanilla drop-in.
-      - name: Vanilla passthrough (SCRAMBLE_ON_START=false) still serves WordPress
+      # Unscrambled control run: the NEGATIVE suite must see every payload
+      # execute (proves it can fail), and WordPress must still work.
+      - name: Unscrambled control - negative suite must detect injection
         working-directory: scrambled
         env:
           SCRAMBLE_FACTORS: all

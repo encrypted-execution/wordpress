@@ -110,21 +110,33 @@ table and the reasoning behind each.
 
 ## What `test.sh` proves
 
-`SCRAMBLE_FACTORS=all` on independent seeds (`wp-all1`, `wp-all2-xyz`): the WP
-installer completes under the dialect; the front page returns HTTP 200 with the
-right title and no PHP errors; `wp-login.php`/`wp-admin` and the REST API serve;
-and container logs contain zero `PHP Fatal`/`Parse error`. 1249 PHP files are
-transformed per boot with 0 failures.
+CI runs it on every PR touching `scrambled/` and, on `main`, **before** the image
+is pushed (the push step only runs if both runs below pass). Bodies are checked,
+never just HTTP status, because PHP parse/fatal errors render with HTTP 200.
 
-It also asserts the protection itself (these would have caught an image that
-silently serves vanilla PHP while WordPress still "works"):
+**Scrambled run** (`SCRAMBLE_FACTORS=all SCRAMBLE_ON_START=true SELFTEST=1`):
 
-- the image's default is `SCRAMBLE_ON_START=true` (a plain `docker run` is protected);
-- Apache is running the scrambled `libphp.so`, and the docroot PHP differs from
-  the vanilla source; the entrypoint log reports >1000 files transformed, 0 failures;
-- **negative control:** a vanilla `.php` dropped into the docroot is rejected with
-  a parse error and does not execute. That is the defense: code not written in
-  this build's dialect does not run.
+- *Success suite* — the WP installer completes (`Success!`); the front page
+  renders the site title, the PHP-generated `generator` meta and the first post;
+  `?p=1` renders the post's title and content; REST `/wp/v2/posts` returns it as
+  JSON; logging in renders the wp-admin Dashboard for the admin user; no body
+  contains `Parse error` / `Fatal error` / PHP warnings, and the logs have no fatals.
+- *Protection invariants* — the image defaults to `SCRAMBLE_ON_START=true`,
+  Apache runs the scrambled `libphp.so`, the docroot is transformed, and the
+  entrypoint transformed >1000 files with 0 failures.
+- *Negative suite* — vanilla PHP payloads printing the computed marker
+  `"INJ"."ECTED"` are planted one at a time in the docroot, `wp-content/uploads`,
+  `wp-content/mu-plugins` (auto-included by WordPress) and appended to the active
+  theme's `functions.php` (included by WordPress). `INJECTED` must not appear in
+  any response; afterwards the site must be healthy again.
+- *Selftest* — the transformed docroot is overwritten with the untransformed
+  sources; the success suite must then **fail** (proves it detects broken transforms).
 
-CI also runs `SCRAMBLE_ON_START=false ./test.sh` to prove the (unprotected)
-vanilla passthrough still serves WordPress.
+**Unscrambled control run** (`SCRAMBLE_ON_START=false`): the success suite must
+pass (vanilla passthrough works) and the negative suite must see `INJECTED` in
+**all** probe responses (proves the negative suite can fail).
+
+```bash
+SCRAMBLE_FACTORS=all SCRAMBLE_SEED=wp-all1 SELFTEST=1 ./test.sh   # => RESULT: 14 passed, 0 failed
+SCRAMBLE_FACTORS=all SCRAMBLE_SEED=wp-all1 SCRAMBLE_ON_START=false ./test.sh   # => 9 passed
+```

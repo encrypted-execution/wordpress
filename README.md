@@ -60,12 +60,15 @@ WordPress passthrough (useful only for comparison/debugging).
 ## What CI proves
 
 Every change to `scrambled/` is gated by [`scrambled/test.sh`](scrambled/test.sh)
-with all factors on a fresh seed, and `main` publishes the exact image that
-passed. The test asserts the *protection*, not just HTTP 200: the image defaults
-to scrambling, Apache runs the scrambled `libphp.so`, the docroot PHP is
-transformed (1249 files, 0 failures), the WordPress installer, front page
-and login page work with no PHP errors, and an injected vanilla PHP
-file is rejected with a parse error instead of executing.
+(all factors, fresh seed), and on `main` the image is pushed only after it passes.
+It checks response bodies, never just HTTP status:
+
+- **Success:** the installer, front page, a post, REST and the logged-in admin
+  dashboard render the expected PHP-generated content with no PHP errors.
+- **Negative:** vanilla PHP planted in the docroot, `uploads/`, `mu-plugins/` and
+  a tampered theme `functions.php` does not execute (`INJECTED` never appears).
+- **The tests can fail:** an unscrambled control run must show `INJECTED` for
+  every probe, and serving untransformed sources must fail the success suite.
 
 ## Legacy images (deprecated, unprotected)
 

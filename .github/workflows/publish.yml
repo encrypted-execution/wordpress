@@ -50,6 +50,15 @@ jobs:
           SCRAMBLE_ON_START: 'true'
         run: ./test.sh
 
+      # The image must also work as an (explicitly unprotected) vanilla drop-in.
+      - name: Vanilla passthrough (SCRAMBLE_ON_START=false) still serves WordPress
+        working-directory: scrambled
+        env:
+          SCRAMBLE_FACTORS: all
+          SCRAMBLE_SEED: ci-${{ github.run_id }}
+          SCRAMBLE_ON_START: 'false'
+        run: ./test.sh
+
       - name: Log in to Container Registry
         uses: docker/login-action@v3
         with:

@@ -9,8 +9,11 @@ cd "$(dirname "$0")"
 export SCRAMBLE_FACTORS="${SCRAMBLE_FACTORS:-keywords}"
 export SCRAMBLE_SEED="${SCRAMBLE_SEED:-wp-demo}"
 export SCRAMBLE_ON_START="${SCRAMBLE_ON_START:-true}"
-BASE="http://localhost:8080"
+export WP_PORT="${WP_PORT:-8080}"
+export WP_IMAGE="${WP_IMAGE:-scrambled-wordpress:latest}"
+BASE="http://localhost:${WP_PORT}"
 PASS=0; FAIL=0
+is_true() { case "${1:-}" in 1|true|TRUE|yes|on) return 0;; *) return 1;; esac; }
 pass() { echo "PASS  $1"; PASS=$((PASS+1)); }
 fail() { echo "FAIL  $1"; FAIL=$((FAIL+1)); }
 
@@ -68,8 +71,46 @@ echo "== check container logs for PHP fatals =="
 fatals=$(docker compose logs wordpress 2>&1 | grep -icE "PHP (Fatal|Parse) error" || true)
 [ "$fatals" = "0" ] && pass "no PHP fatal/parse errors in logs" || { fail "$fatals PHP fatal/parse errors in logs"; docker compose logs wordpress 2>&1 | grep -iE "PHP (Fatal|Parse) error" | head -8; }
 
+echo "== image default: a plain docker run must be protected =="
+def=$(docker run --rm --entrypoint printenv "$WP_IMAGE" SCRAMBLE_ON_START 2>/dev/null || true)
+[ "$def" = "true" ] && pass "image defaults to SCRAMBLE_ON_START=true" || fail "image default SCRAMBLE_ON_START='$def' (plain docker run would be unprotected)"
+
+# Negative control: a vanilla PHP file dropped into the docroot (web shell,
+# tampered plugin). Its output is computed, so the marker only appears if the
+# file actually EXECUTED. Parse errors render with HTTP 200, so check the body.
+docker compose exec -T wordpress sh -c 'printf "%s\n" "<?php echo \"EE-INJ\" . \"ECTED-\" . (6*7);" > /var/www/html/ee-inject-probe.php'
+inj=$(curl -s "$BASE/ee-inject-probe.php")
+docker compose exec -T wordpress rm -f /var/www/html/ee-inject-probe.php
+
+if is_true "$SCRAMBLE_ON_START"; then
+    echo "== verify protection is actually in effect =="
+    live=$(docker compose exec -T wordpress sh -c 'm=$(ls /usr/lib/apache2/modules/libphp*.so | head -1); cmp -s "$m" "$m.scrambled" && echo scrambled || echo vanilla')
+    [ "$live" = "scrambled" ] && pass "apache is running the scrambled libphp.so" || fail "apache is running the $live libphp.so"
+    # Transformed docroot: the keyword 'function' is scrambled in every factor set.
+    if docker compose exec -T wordpress sh -c '! cmp -s /var/www/html/wp-includes/load.php /wordpress/wp-includes/load.php && ! grep -q "^function wp_get_server_protocol(" /var/www/html/wp-includes/load.php && grep -q "^function wp_get_server_protocol(" /wordpress/wp-includes/load.php'; then
+        pass "docroot PHP is transformed (wp-includes/load.php differs from vanilla source)"
+    else
+        fail "docroot PHP is NOT transformed"
+    fi
+    nvan=$(docker compose exec -T wordpress sh -c 'n=0; for f in $(find /var/www/html -name "*.php"); do cmp -s "$f" "/wordpress/${f#/var/www/html/}" && n=$((n+1)); done; echo $n')
+    echo "     (docroot .php files byte-identical to vanilla source: $nvan)"
+    tlog=$(docker compose logs wordpress 2>&1 | grep -oE "Transformed [0-9]+ PHP file\(s\), [0-9]+ failure" | tail -1)
+    [[ "$tlog" =~ Transformed\ ([0-9]+).*\ 0\ failure ]] && [ "${BASH_REMATCH[1]}" -gt 1000 ] \
+        && pass "entrypoint transformed ${BASH_REMATCH[1]} files with 0 failures" || fail "transform log: '${tlog:-missing}'"
+    if echo "$inj" | grep -q "EE-INJECTED-42"; then
+        fail "injected vanilla PHP EXECUTED under the scrambled interpreter"
+    elif echo "$inj" | grep -qi "parse error"; then
+        pass "injected vanilla PHP rejected (parse error, not executed)"
+    else
+        fail "injected vanilla PHP: unexpected response: $(echo "$inj" | head -c 200)"
+    fi
+else
+    echo "== vanilla passthrough (SCRAMBLE_ON_START=false): NO protection expected =="
+    echo "$inj" | grep -q "EE-INJECTED-42" && pass "vanilla mode executes plain PHP (passthrough works)" || fail "vanilla mode did not execute plain PHP"
+fi
+
 echo "== evidence: scrambled docroot sample =="
-docker compose exec -T wordpress sh -c 'echo "--- /var/www/html/index.php ---"; cat /var/www/html/index.php; echo "--- original /wordpress/index.php ---"; cat /wordpress/index.php' 2>/dev/null || true
+docker compose exec -T wordpress sh -c 'echo "--- /var/www/html/index.php ---"; tail -n 5 /var/www/html/index.php; echo "--- original /wordpress/index.php ---"; tail -n 5 /wordpress/index.php' 2>/dev/null || true
 
 echo
 echo "RESULT: $PASS passed, $FAIL failed"

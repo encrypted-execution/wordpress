@@ -23,9 +23,9 @@ services:
       args:
         SCRAMBLE_FACTORS: ${SCRAMBLE_FACTORS:-keywords}
         SCRAMBLE_SEED: ${SCRAMBLE_SEED:-wp-demo}
-    image: scrambled-wordpress:latest
+    image: ${WP_IMAGE:-scrambled-wordpress:latest}
     ports:
-      - "8080:80"
+      - "${WP_PORT:-8080}:80"
     environment:
       SCRAMBLE_ON_START: ${SCRAMBLE_ON_START:-true}
       WORDPRESS_DB_HOST: db

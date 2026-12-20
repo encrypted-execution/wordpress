@@ -39,6 +39,11 @@ RUN set -eux; \
     eval "$(php -i | grep 'Configure Command =>' | sed 's/.*=> //') \
         --with-mysqli=mysqlnd --with-pdo-mysql=mysqlnd --enable-exif"; \
     make -j"$(nproc)"; \
+    # Install the vanilla build (incl. mysqli) so the *.vanilla snapshots taken
+    # below are WordPress-capable; otherwise SCRAMBLE_ON_START=false serves the
+    # upstream libphp.so, which lacks mysqli, and WordPress refuses to run.
+    make install-sapi install-cli; \
+    php -m | grep -qx mysqli; \
     cp Zend/zend_language_scanner.l Zend/zend_language_scanner.l.orig
 
 # --------------------------------------------------------------------------
@@ -89,7 +94,9 @@ COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh; \
     a2enmod rewrite
 
-ENV SCRAMBLE_ON_START=false
+# Secure by default: a plain `docker run` serves the scrambled dialect.
+# Set SCRAMBLE_ON_START=false explicitly for an unprotected vanilla passthrough.
+ENV SCRAMBLE_ON_START=true
 WORKDIR /var/www/html
 EXPOSE 80
 ENTRYPOINT ["docker-entrypoint.sh"]

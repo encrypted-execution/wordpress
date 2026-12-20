@@ -116,6 +116,15 @@ right title and no PHP errors; `wp-login.php`/`wp-admin` and the REST API serve;
 and container logs contain zero `PHP Fatal`/`Parse error`. 1249 PHP files are
 transformed per boot with 0 failures.
 
-> Negative control: copy a vanilla `.php` into the scrambled docroot and request
-> it — the scrambled interpreter rejects it with a parse error. That is the
-> defense: code not written in this build's dialect does not run.
+It also asserts the protection itself (these would have caught an image that
+silently serves vanilla PHP while WordPress still "works"):
+
+- the image's default is `SCRAMBLE_ON_START=true` (a plain `docker run` is protected);
+- Apache is running the scrambled `libphp.so`, and the docroot PHP differs from
+  the vanilla source; the entrypoint log reports >1000 files transformed, 0 failures;
+- **negative control:** a vanilla `.php` dropped into the docroot is rejected with
+  a parse error and does not execute. That is the defense: code not written in
+  this build's dialect does not run.
+
+CI also runs `SCRAMBLE_ON_START=false ./test.sh` to prove the (unprotected)
+vanilla passthrough still serves WordPress.

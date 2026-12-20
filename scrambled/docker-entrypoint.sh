@@ -15,6 +15,10 @@ VANILLA_PHP=/usr/local/bin/php.vanilla
 TRANSFORMER=/usr/local/bin/ee-transform.php
 MODDIR=/usr/lib/apache2/modules
 LIVE_MOD="$(ls "$MODDIR"/libphp*.so 2>/dev/null | grep -vE '\.(vanilla|scrambled)$' | head -1 || true)"
+if [[ "${1:-}" == apache2* ]] && { [ -z "$LIVE_MOD" ] || [ ! -f "${LIVE_MOD}.scrambled" ] || [ ! -f "${LIVE_MOD}.vanilla" ]; }; then
+    echo "[scrambled-wp] FATAL: apache php module or its .scrambled/.vanilla snapshot not found in $MODDIR" >&2
+    exit 1
+fi
 
 is_true() { case "${1:-}" in 1|true|TRUE|yes|on) return 0;; *) return 1;; esac; }
 
@@ -43,9 +47,9 @@ if [[ "${1:-}" == apache2* ]]; then
     done
 
     # 3. Select interpreter + docroot for the mode.
-    if is_true "${SCRAMBLE_ON_START:-false}"; then
+    if is_true "${SCRAMBLE_ON_START:-true}"; then
         echo "[scrambled-wp] SCRAMBLE_ON_START=true: loading scrambled mod_php"
-        [ -n "$LIVE_MOD" ] && cp -f "${LIVE_MOD}.scrambled" "$LIVE_MOD"
+        cp -f "${LIVE_MOD}.scrambled" "$LIVE_MOD"
         echo "[scrambled-wp] deep-copying $SRC -> $DOCROOT"
         rm -rf "$DOCROOT"; mkdir -p "$DOCROOT"
         cp -a "$SRC/." "$DOCROOT/"
@@ -55,7 +59,8 @@ if [[ "${1:-}" == apache2* ]]; then
         echo "[scrambled-wp] scrambled docroot ready"
     else
         echo "[scrambled-wp] SCRAMBLE_ON_START=false: loading vanilla mod_php"
-        [ -n "$LIVE_MOD" ] && cp -f "${LIVE_MOD}.vanilla" "$LIVE_MOD"
+        echo "[scrambled-wp] WARNING: serving UNPROTECTED vanilla PHP (injected code will run)" >&2
+        cp -f "${LIVE_MOD}.vanilla" "$LIVE_MOD"
         rm -rf "$DOCROOT"; ln -sfT "$SRC" "$DOCROOT"
     fi
 fi

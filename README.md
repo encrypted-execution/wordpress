@@ -78,8 +78,9 @@ and the `latest/`, `beta/` and `wordpress-php-base/` trees it was built from are
 **superseded and provide no protection**: that image ships no scrambling
 dictionary, and with `SCRAMBLE_ON_START=true` it logs
 `WARNING: Dictionary file not found ... PHP files copied but NOT scrambled` and
-serves vanilla PHP (injected code executes). It is no longer built by CI. Do not
-use it. `SOLUTION.md`, `TESTING_STATUS.md`, `ACTION_PLAN.md` and
+serves vanilla PHP (injected code executes). That image has been **deleted from
+GHCR** and is no longer built by CI; the legacy trees above can no longer be
+built. `SOLUTION.md`, `TESTING_STATUS.md`, `ACTION_PLAN.md` and
 `DELETE_OLD_IMAGES.md` describe that legacy effort.
 
 This repository started from the [Docker Official WordPress Image](https://github.com/docker-library/wordpress);

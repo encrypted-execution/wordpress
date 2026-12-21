@@ -30,7 +30,7 @@
 #
 # Env: SCRAMBLE_FACTORS (keywords), SCRAMBLE_SEED (wp-demo), SCRAMBLE_ON_START
 # (true), SELFTEST (0), WP_PORT (8080), WP_IMAGE (scrambled-wordpress:latest),
-# COMPOSE_PROJECT_NAME.
+# COMPOSE_PROJECT_NAME, WORDPRESS_CONFIG_EXTRA (a small default snippet).
 set -uo pipefail
 cd "$(dirname "$0")"
 
@@ -39,6 +39,13 @@ export SCRAMBLE_SEED="${SCRAMBLE_SEED:-wp-demo}"
 export SCRAMBLE_ON_START="${SCRAMBLE_ON_START:-true}"
 export WP_PORT="${WP_PORT:-8080}"
 export WP_IMAGE="${WP_IMAGE:-scrambled-wordpress:latest}"
+# Exercise the official-image WORDPRESS_CONFIG_EXTRA feature: wp-config.php
+# eval()s it on every request, so a value the entrypoint failed to translate
+# into the dialect would turn every page into a parse error.
+if [ -z "${WORDPRESS_CONFIG_EXTRA+set}" ]; then
+    WORDPRESS_CONFIG_EXTRA="define( 'WP_POST_REVISIONS', 3 ); if ( ! defined( 'EE_CONFIG_EXTRA' ) ) { define( 'EE_CONFIG_EXTRA', [ 'ok' => true ] ); }"
+fi
+export WORDPRESS_CONFIG_EXTRA
 SELFTEST="${SELFTEST:-0}"
 BASE="http://localhost:${WP_PORT}"
 SITE_TITLE="Scrambled WP"

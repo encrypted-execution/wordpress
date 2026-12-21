@@ -20,7 +20,7 @@ jobs:
       matrix:
         runner: [ubuntu-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -39,6 +39,29 @@ jobs:
           SCRAMBLE_ON_START: 'true'
           SELFTEST: '1'
         run: ./test.sh
+
+      # Differential tests of the dialect itself, against the image the step
+      # above built (scrambled-wordpress:latest). Vanilla PHP is the oracle:
+      # same program, same path, transformed vs not -> identical results.
+      - name: Dialect regression corpus (vanilla vs scrambled, minimized repros + torture tests)
+        working-directory: scrambled
+        run: docker run --rm -v "$PWD/difftest:/difftest:ro" scrambled-wordpress:latest /difftest/cases.sh
+
+      - name: PHP language tests differential (Zend/tests, tests/lang, ext/tokenizer)
+        shell: bash   # -eo pipefail: the progress filter must not mask a failure
+        working-directory: scrambled
+        run: |
+          mkdir -p "$RUNNER_TEMP/zend"
+          docker run --rm -v "$PWD/difftest:/difftest:ro" -v "$RUNNER_TEMP/zend:/results" \
+            scrambled-wordpress:latest /difftest/zend-diff.sh 2>&1 | sed '/^  [0-9]*\/[0-9]*$/d'
+
+      - name: WordPress core compile differential (lint + opcode dumps)
+        shell: bash   # -eo pipefail: the progress filter must not mask a failure
+        working-directory: scrambled
+        run: |
+          mkdir -p "$RUNNER_TEMP/wpcore"
+          docker run --rm -e CORPUS=/usr/src/wordpress -v "$PWD/difftest:/difftest:ro" -v "$RUNNER_TEMP/wpcore:/results" \
+            scrambled-wordpress:latest /difftest/corpus-diff.sh 2>&1 | sed '/^  [0-9]*\/[0-9]*$/d'
 
       # Unscrambled control run: the NEGATIVE suite must see every payload
       # execute (proves it can fail), and WordPress must still work.

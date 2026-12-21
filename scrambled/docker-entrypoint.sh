@@ -56,6 +56,19 @@ if [[ "${1:-}" == apache2* ]]; then
         echo "[scrambled-wp] transforming PHP into the build dialect ..."
         "$VANILLA_PHP" "$TRANSFORMER" --dir "$DOCROOT" "$DICT"
         chown -R www-data:www-data "$DOCROOT"
+        # WORDPRESS_CONFIG_EXTRA (official-image feature) is eval()'d by
+        # wp-config.php at request time, i.e. parsed by the SCRAMBLED
+        # interpreter. It is operator-supplied configuration, so translate it
+        # into the dialect here (Apache inherits the exported value).
+        if [ -n "${WORDPRESS_CONFIG_EXTRA:-}" ]; then
+            tmp_in="$(mktemp)"; tmp_out="$(mktemp)"
+            printf '<?php\n%s' "$WORDPRESS_CONFIG_EXTRA" > "$tmp_in"
+            "$VANILLA_PHP" "$TRANSFORMER" "$tmp_in" "$tmp_out" "$DICT" >/dev/null
+            WORDPRESS_CONFIG_EXTRA="$(tail -c +7 "$tmp_out")"
+            export WORDPRESS_CONFIG_EXTRA
+            rm -f "$tmp_in" "$tmp_out"
+            echo "[scrambled-wp] WORDPRESS_CONFIG_EXTRA translated into the build dialect"
+        fi
         echo "[scrambled-wp] scrambled docroot ready"
     else
         echo "[scrambled-wp] SCRAMBLE_ON_START=false: loading vanilla mod_php"

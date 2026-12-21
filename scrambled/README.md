@@ -102,15 +102,32 @@ All four factors run together on real WordPress:
 Constructs that the Zend **scanner/compiler** recognises by hard-coded C or a
 literal-string check (not a renameable grammar rule) are intentionally left in
 their literal form by the transformer, so the scrambled interpreter still
-accepts them: the open tag `<?php`, casts `(int)`/`(array)`/…, the `::class`
-magic constant, `->` inside *simple* string interpolation (`"$wpdb->options"`),
-and the `?>` that ends a `//`/`#` comment. See
+accepts them: the open tag `<?php`, casts `(int)`/`(array)`/…, and every token
+of a *simple* string interpolation (`"$wpdb->options"`, `"$a[-1]"`,
+`"$a[key]"`, `"$o?->p"`, also in heredocs and backticks). A `//`/`#` comment
+that ends at a close tag is rewritten as an equivalent `/* */` comment (line
+numbers preserved).
+
+Keywords vs identifiers: the transformer tokenizes with `TOKEN_PARSE`, so the
+vanilla parser decides which words are keywords. A keyword used as a name
+(`function list()`, `Foo::new()`, `Foo::class`, `$x->class`, `const IF`, named
+argument `f(array: 1)`) is emitted literally; the scrambled lexer, whose
+keyword rules were renamed, lexes the literal word as an ordinary identifier.
+
+Besides renaming rules, the scrambler patches the few places where the scanner
+or engine embeds a renamed lexeme in *context* (see `patch_lookahead_rules`
+and `patch_internal_default_values` in `scrambler/src/main.rs`):
+`enum` vs a class named `Enum` (`extends`/`implements` lookahead), the
+`&...$args` by-ref variadic lookahead, `"${name}"`, the `{TOKENS}` class used by
+the string var-offset state, the close tag's line counting, and the default
+values of internal-function parameters, which the engine compiles from source
+strings at runtime (`htmlspecialchars($s, double_encode: false)`). See
 [`../../scrambled-php/RESULTS.md`](../../scrambled-php/RESULTS.md) for the full
 table and the reasoning behind each.
 
 ## What `test.sh` proves
 
-CI runs it on every PR touching `scrambled/` and, on `main`, **before** the image
+CI runs it on every PR and, on `main`, **before** the image
 is pushed (the push step only runs if both runs below pass). Bodies are checked,
 never just HTTP status, because PHP parse/fatal errors render with HTTP 200.
 
@@ -119,7 +136,8 @@ never just HTTP status, because PHP parse/fatal errors render with HTTP 200.
 - *Success suite* — the WP installer completes (`Success!`); the front page
   renders the site title, the PHP-generated `generator` meta and the first post;
   `?p=1` renders the post's title and content; REST `/wp/v2/posts` returns it as
-  JSON; logging in renders the wp-admin Dashboard for the admin user; no body
+  JSON; logging in renders the wp-admin Dashboard for the admin user (all with
+  a `WORDPRESS_CONFIG_EXTRA` snippet set, which wp-config.php evals); no body
   contains `Parse error` / `Fatal error` / PHP warnings, and the logs have no fatals.
 - *Protection invariants* — the image defaults to `SCRAMBLE_ON_START=true`,
   Apache runs the scrambled `libphp.so`, the docroot is transformed, and the
@@ -140,3 +158,83 @@ pass (vanilla passthrough works) and the negative suite must see `INJECTED` in
 SCRAMBLE_FACTORS=all SCRAMBLE_SEED=wp-all1 SELFTEST=1 ./test.sh   # => RESULT: 14 passed, 0 failed
 SCRAMBLE_FACTORS=all SCRAMBLE_SEED=wp-all1 SCRAMBLE_ON_START=false ./test.sh   # => 9 passed
 ```
+
+## Differential testing of the dialect (`difftest/`)
+
+Vanilla PHP is the oracle: a program run under vanilla PHP and the same program
+transformed and run under the scrambled PHP, **at the same path**, must produce
+identical stdout, stderr and exit code. Everything runs inside the built image
+(`php.vanilla` and the scrambled `php` side by side).
+
+| Suite | What | Where it runs |
+|---|---|---|
+| `cases.sh` | Regression corpus `difftest/cases/`: one minimized repro per bug found (`bugNN_*.php`) plus torture tests (every interpolation form, heredoc/nowdoc edges, keywords as names, enums/attributes/readonly, named args, first-class callables, nullsafe, spread, alternate syntax and inline HTML, `declare`, `goto`, `__halt_compiler`, casts with spaces, namespaces, all internal-function default values, ...), each with its expected vanilla output. Also checks that vanilla still produces `.expect` and that the *untransformed* source does not run under the dialect. | every PR (required job) |
+| `zend-diff.sh` | PHP 8.3's own language tests: `Zend/tests`, `tests/lang`, `ext/tokenizer/tests` (4,622 runnable `.phpt` cases; 120 skipped by `--SKIPIF--`/missing extension/SAPI-only sections). Runtime differential (nondeterministic tests are detected by running vanilla twice and excluded) plus an **opcode differential**: every case is compiled, not run, by both interpreters with the opcache opcode dump enabled and the dumps must be identical. Mismatches must be listed in `zend-known-divergences.txt` (all by design, see Limitations). | every PR (required job) |
+| `corpus-diff.sh` | Compile differential over a real PHP tree: `php -l` must accept every transformed file whose original passes, and the opcode dumps must be identical. | WordPress core on every PR; latest WordPress + WooCommerce, Yoast SEO, Jetpack, Elementor, Contact Form 7, Akismet + 2 block themes weekly |
+| `wp-plugins.sh` | Boots that WordPress + plugins in both modes, activates every plugin through wp-admin, seeds a WooCommerce product, requests 48 front-end/admin/REST pages and compares status, title, PHP errors in bodies and the PHP error log. | weekly (`scrambled-difftest-full.yml`) |
+| `wp-phpunit.sh` | WordPress's own PHPUnit suite (wordpress-develop, PHPUnit and vendor deps transformed too) vs a vanilla run. | manual (see results below) |
+
+```bash
+docker build --target wordpress --build-arg SCRAMBLE_FACTORS=all -t sw .
+docker run --rm -v "$PWD/difftest:/difftest:ro" sw /difftest/cases.sh          # => RESULT: 33 passed, 0 failed
+docker run --rm -v "$PWD/difftest:/difftest:ro" -v /tmp/z:/results sw /difftest/zend-diff.sh
+docker run --rm -e CORPUS=/usr/src/wordpress -v "$PWD/difftest:/difftest:ro" -v /tmp/c:/results sw /difftest/corpus-diff.sh
+# add a case: write difftest/cases/NAME.php, then regenerate expectations from vanilla
+docker run --rm -v "$PWD/difftest:/difftest" sw /difftest/cases.sh --update   # review the .expect diff!
+```
+
+## Limitations (by design)
+
+The dialect applies to source **transformed at container start**. Anything that
+produces or inspects PHP source at runtime sees the difference:
+
+* **`eval()` of vanilla strings** fails with a ParseError. The transformer
+  rewrites code, never string contents. This is the injection defense working
+  (an `eval`'d payload is exactly what must not run). Code that evals at
+  runtime must build its source in the dialect. The one place the *engine*
+  compiles source, internal-function default values, is translated by the
+  patched interpreter. The operator-supplied `WORDPRESS_CONFIG_EXTRA`, which
+  `wp-config.php` evals, is translated by the entrypoint.
+* **PHP files written or downloaded at runtime** are vanilla until the next
+  container start re-transforms the docroot. This covers plugins/themes
+  installed or updated from wp-admin, language packs (WordPress 6.5+ stores
+  translations as `.l10n.php` files that it `include`s), caches that
+  `var_export` PHP to disk, and stream wrappers that serve source.
+  Pre-install plugins/themes/languages in `/wordpress` and restart instead
+  (in WordPress, also set `DISALLOW_FILE_MODS`).
+* **Code that tokenizes or reads PHP source**: `token_get_all()`/`PhpToken`
+  (they use the scrambled lexer, so vanilla source tokenizes differently),
+  `highlight_file()`/`php_strip_whitespace()`, and regexes over a file's own
+  source. `__COMPILER_HALT_OFFSET__` is correct for the transformed file (the
+  data after `__halt_compiler();` is byte-identical) but its numeric value
+  differs.
+* **Lexer ini settings** must match between transform and serve time:
+  `short_open_tag` (the image default, On, is used for both) and
+  `zend.multibyte` with a non-ASCII-compatible script encoding.
+* Code generators in test tooling (PHPUnit mock objects and process isolation
+  both `eval`/run generated vanilla source) do not work under the dialect.
+* Memory accounting differs slightly (`memory_get_usage()`, the exact byte count
+  in "Allowed memory size exhausted" messages) because transformed source is
+  larger.
+
+### Results (PHP 8.3.38, WordPress 6.7.1 image; full numbers in the PR)
+
+* Regression corpus: 33/33 (21 torture cases, 12 minimized repros). Before the
+  fixes, 9 of the 21 torture cases and 12 of 12 repros failed.
+* PHP language tests: 4,476 of 4,619 deterministic cases identical at runtime
+  (before: 4,351), 4,618 of 4,622 identical opcode dumps (before: 4,163; the
+  remaining 4 are `__COMPILER_HALT_OFFSET__` values). Same result with two other
+  seeds; with `SCRAMBLE_FACTORS=keywords` a subset of the same divergences. All 143 runtime mismatches are the
+  categories above: 85 `eval`, 36 tokenizer, 5 halt offset, 4 `zend.multibyte`,
+  3 highlight/strip, 3 memory accounting, 3 runtime-generated files, 2 stream
+  wrapper sources, 2 `short_open_tag`.
+* Real-world compile differential (WordPress 7.2 + 6.7.1 core, six plugins, two
+  block themes; 13,609 files): 13,609 identical opcode dumps, 0 lint
+  regressions (before: 5,395 identical, 6 files no longer parsed).
+* Live plugins: all six activate; 48 pages identical in both modes; no
+  scrambled-only PHP log lines.
+* WordPress PHPUnit suite (6.7.1, 24,698 tests): every outcome that differs
+  (310) is in a category above: PHPUnit mock objects 139 (+57 follow-on
+  failures from fixture directories those tests leave behind), PHPUnit process
+  isolation 43, tests that read WordPress source with regexes 62, tests that
+  write PHP files and include them 9.

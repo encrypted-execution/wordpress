@@ -131,7 +131,7 @@ becomes `ghcr.io/encrypted-execution/wordpress:7.2.0-php8.5-apache`):
 
 | Tags | WordPress | PHP | Variant | Dockerfile |
 |---|---|---|---|---|
-| `7.2.0-php8.5-apache`, `7.2-php8.5-apache`, `7-php8.5-apache`, `php8.5-apache`, `php8.5`, `latest` | 7.2 | 8.5 ([`ghcr.io/encrypted-execution/php:8.5-apache`](https://github.com/encrypted-execution/php)) | Apache (mod_php), Debian bookworm | [`latest/php8.5/apache/Dockerfile`](latest/php8.5/apache/Dockerfile) |
+| `7.2.0-php8.5-apache`, `7.2-php8.5-apache`, `7-php8.5-apache`, `php8.5-apache`, `php8.5`, `latest` | 7.2 | 8.5 ([`ghcr.io/encrypted-execution/php:8.5-apache`](https://github.com/encrypted-execution/php)) | Apache (mod_php), Debian trixie | [`latest/php8.5/apache/Dockerfile`](latest/php8.5/apache/Dockerfile) |
 
 Every publish also pushes an immutable `<git-sha>-php8.5-apache` tag (plus
 `-amd64` / `-arm64`). The base image the build used is recorded in the
@@ -166,11 +166,15 @@ At start (`docker-ee-wordpress-entrypoint`):
    scrambled PHP CLI and Apache module for it (~5-15 s); later starts reuse it.
    Swap the scrambled interpreter in and self-check that it rejects vanilla
    PHP. Deep-copy `/var/www/html` to `/var/www/scrambled`, transform every
-   `.php` file, and point Apache at the copy.
+   `.php` file, and point Apache at the copy. The paths in `EE_APP_EXCLUDE`
+   (here always `wp-content/uploads`) are not copied: the copy gets a symlink
+   to the volume instead, so media persist, start-up does not grow with the
+   media library, and uploads are **never** transformed: a PHP file that lands
+   there stays vanilla and is rejected, also after a restart. Dialect
+   material (token map, scrambled binaries, build tree) is readable by root
+   only.
 3. **WordPress specifics** (`ee-wordpress-post-transform`):
-   * `wp-content/uploads` in the served tree is a symlink to the volume's
-     uploads, so media persist. Uploads are **never** transformed: a PHP file
-     that lands there stays vanilla and is rejected, also after a restart.
+   * checks that the served `wp-content/uploads` is that link (fail closed).
    * `DISALLOW_FILE_MODS` is set by an mu-plugin (unless your config already
      defines it): see [Plugins and themes](#plugins-and-themes).
    * `WORDPRESS_CONFIG_EXTRA` / `WORDPRESS_CONFIG_EXTRA_FILE`, which
@@ -196,6 +200,7 @@ shows which dialect a container runs).
 | `SCRAMBLE_DIALECT` | `per-container` | `per-container`: fresh dialect at the container's first start, kept across `docker restart`. `baked`: the dialect built into the image (faster start, shared by every container of the image and recoverable by anyone who pulls it). |
 | `SCRAMBLE_SEED` | (random) | Derive the dialect from this seed: replicas behind a load balancer that set the same seed share a dialect. Keep it secret. |
 | `SCRAMBLE_ON_START` | `true` | `false` serves vanilla PHP with **no protection** (debugging / comparison only; logs a loud warning). |
+| `EE_APP_EXCLUDE` | `wp-content/uploads` | Paths under `/var/www/html` (`:`-separated) served from the volume as-is: not copied, not transformed, so PHP in them does not run. Use it for data directories (e.g. a cache that writes no PHP). Your entries are **added** to `wp-content/uploads`; uploads cannot be dropped from the list. |
 | `EE_WORDPRESS_ALLOW_FILE_MODS` | `false` | `true` re-enables installing/updating code from wp-admin (see below). |
 
 ### Plugins and themes
@@ -232,7 +237,9 @@ HTTP status:
 * **Invariants:** a plain `docker run` is protected (`SCRAMBLE_ON_START=true`,
   `SCRAMBLE_DIALECT=per-container`); Apache and the CLI run the scrambled
   builds; Apache serves the transformed copy; >1000 files transformed with 0
-  failures; uploads are the persistent, untransformed volume directory.
+  failures; uploads are the persistent, untransformed volume directory (also
+  when `EE_APP_EXCLUDE` is set by the user), owned by `www-data`; `www-data`
+  cannot read the token map.
 * **Extensions:** gd, mysqli, zip, intl, exif, imagick, bcmath and opcache are
   loaded by the scrambled CLI and the scrambled Apache module.
 * **Plugins:** Hello Dolly activates from wp-admin and runs; a plugin added to
@@ -264,7 +271,7 @@ Run the suite locally:
 
 ```bash
 docker build -t ee-wordpress:test latest/php8.5/apache
-SELFTEST=1 tests/test.sh                       # => RESULT: 32 passed, 0 failed
+SELFTEST=1 tests/test.sh                       # => RESULT: 35 passed, 0 failed
 SCRAMBLE_ON_START=false tests/test.sh          # control => RESULT: 10 passed, 0 failed
 ```
 
@@ -280,9 +287,17 @@ produces or reads PHP source at runtime sees the difference:
   code to `/var/www/html` and restart instead.
 * **Code that tokenizes or reads PHP source** (`token_get_all()`,
   `highlight_file()`, regexes over a file's own source) sees the dialect.
-* Every start copies and transforms `/var/www/html` (seconds for WordPress
-  plus typical plugins; the uploads directory is copied too, so very large
-  media libraries lengthen start-up).
+* Every start copies and transforms `/var/www/html` except uploads (seconds
+  for WordPress plus typical plugins).
+* **Arbitrary file read + public source:** the token map and the scrambled
+  binaries are root-only, but `www-data` must read the served (transformed)
+  code to run it. An attacker who can read arbitrary files as `www-data`
+  (a common class of plugin bug) can line up transformed WordPress files with
+  the public WordPress source and recover most of the container's dialect,
+  then craft code that parses. The dialect is per container, so that only
+  works against the container whose files were read. See
+  [Dialect secrecy inside the container](https://github.com/encrypted-execution/php#dialect-secrecy-inside-the-container)
+  in the php README.
 
 Details and measurements:
 [encrypted-execution/php engine README](https://github.com/encrypted-execution/php/tree/main/engine).

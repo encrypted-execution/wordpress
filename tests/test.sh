@@ -22,7 +22,8 @@
 #                runs the scrambled libphp.so; the docroot is the transformed
 #                copy; >1000 files transformed with 0 failures; a dialect
 #                fingerprint is logged; uploads are the persistent,
-#                untransformed volume directory
+#                untransformed volume directory (EE_APP_EXCLUDE, also when the
+#                user sets EE_APP_EXCLUDE); www-data cannot read the token map
 #   EXTENSIONS   gd, mysqli, zip, intl, exif, imagick, bcmath, opcache are
 #                loaded by the scrambled CLI and the scrambled Apache module
 #   PLUGINS      Hello Dolly (bundled) activates from wp-admin and runs; wp-admin
@@ -239,7 +240,13 @@ if ! is_off "$SCRAMBLE_ON_START"; then
     [ -n "$FP_A" ] && grep -q 'per-container dialect built in' <<<"$(wp_logs)" \
         && pass "per-container dialect built at start; fingerprint $FP_A" || fail "no per-container dialect build / fingerprint in the log"
     up=$(wp_exec 'readlink /var/www/scrambled/wp-content/uploads')
-    [ "$up" = /var/www/html/wp-content/uploads ] && pass "served uploads -> volume (persistent, never transformed)" || fail "served uploads is not the volume symlink ('$up')"
+    if [ "$up" = /var/www/html/wp-content/uploads ] && grep -q 'EE_APP_EXCLUDE: /var/www/scrambled/wp-content/uploads -> /var/www/html/wp-content/uploads' <<<"$(wp_logs)"; then
+        pass "served uploads -> volume via EE_APP_EXCLUDE (persistent, not copied, never transformed)"
+    else fail "served uploads is not the EE_APP_EXCLUDE volume symlink ('$up')"; fi
+    own=$(wp_exec 'stat -c %U /var/www/html/wp-content/uploads')
+    [ "$own" = www-data ] && pass "uploads directory is writable by WordPress (owner www-data)" || fail "uploads owned by '$own'"
+    sec=$(wp_exec "su www-data -s /bin/sh -c 'cat $MAP' 2>&1 >/dev/null && echo READABLE || echo denied")
+    [ "$sec" != READABLE ] && pass "www-data cannot read the dialect token map" || fail "www-data can read $MAP"
 
     echo "== EXTENSIONS under the scrambled interpreter =="
     EXTS="gd mysqli zip intl exif imagick bcmath Zend OPcache"
@@ -275,8 +282,13 @@ if ! is_off "$SCRAMBLE_ON_START"; then
     echo "== PER-CONTAINER: a second container from the same image =="
     docker run -d --name "$B_NAME" --network "${COMPOSE_PROJECT_NAME}_wpnet" -p "$B_PORT:80" \
         -e WORDPRESS_DB_HOST=db -e WORDPRESS_DB_USER=wordpress -e WORDPRESS_DB_PASSWORD=wordpress \
-        -e WORDPRESS_DB_NAME=wordpress -e SCRAMBLE_SEED="$SCRAMBLE_SEED" "$WP_IMAGE" >/dev/null
+        -e WORDPRESS_DB_NAME=wordpress -e SCRAMBLE_SEED="$SCRAMBLE_SEED" \
+        -e EE_APP_EXCLUDE=wp-content/cache "$WP_IMAGE" >/dev/null
     if wait_ready "http://localhost:$B_PORT" B "$B_NAME"; then
+        lk=$(docker exec "$B_NAME" sh -c 'readlink /var/www/scrambled/wp-content/uploads; readlink /var/www/scrambled/wp-content/cache' | tr '\n' ' ')
+        [ "$lk" = "/var/www/html/wp-content/uploads /var/www/html/wp-content/cache " ] \
+            && pass "a user EE_APP_EXCLUDE (wp-content/cache) adds to uploads, never replaces it" \
+            || fail "user EE_APP_EXCLUDE did not compose: '$lk'"
         FP_B="$(fingerprint "$B_NAME")"
         echo "      fingerprint A=$FP_A B=$FP_B"
         if [ -n "$SCRAMBLE_SEED" ]; then

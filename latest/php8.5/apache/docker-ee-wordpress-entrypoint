@@ -16,10 +16,26 @@
 # /var/www/scrambled is what Apache serves, regenerated at every start.
 set -Eeuo pipefail
 
+# EE_APP_EXCLUDE (base image): paths under /var/www/html that are symlinked
+# into the served copy instead of copied + transformed. wp-content/uploads is
+# ALWAYS one of them (persistent media, and a web shell uploaded there must
+# never be transformed into working code); entries you set are added to it.
+UPLOADS=wp-content/uploads
+case ":${EE_APP_EXCLUDE:-}:" in
+    *":$UPLOADS:"*|*":$UPLOADS/:"*|*":./$UPLOADS:"*) ;;
+    *) EE_APP_EXCLUDE="$UPLOADS${EE_APP_EXCLUDE:+:$EE_APP_EXCLUDE}";;
+esac
+export EE_APP_EXCLUDE
+
 if [[ "${1-}" == apache2* ]]; then
     # 1. upstream WordPress setup, then exit (apache2-ee-installed is /bin/true;
     #    its "apache2" prefix selects upstream's Apache user/group handling)
     docker-ensure-installed.sh apache2-ee-installed
+    # uploads must exist before the base links it, owned like wp-content so
+    # WordPress (www-data) can write media (skipped on a read-only mount)
+    if [ ! -e "$UPLOADS" ] && [ -d wp-content ] && mkdir "$UPLOADS" 2>/dev/null; then
+        chown "$(stat -c '%u:%g' wp-content)" "$UPLOADS"
+    fi
     # 2-4. base image entrypoint -> post-transform step -> Apache
     exec docker-ee-entrypoint ee-wordpress-post-transform "$@"
 fi

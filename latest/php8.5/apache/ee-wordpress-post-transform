@@ -6,12 +6,12 @@
 #   ee-wordpress-post-transform apache2-foreground
 #
 # With scrambling ON (the default):
-#   1. uploads: /var/www/scrambled/wp-content/uploads becomes a symlink to the
-#      volume's /var/www/html/wp-content/uploads, so media persist across
-#      container re-creation. Uploads are NEVER transformed: a PHP file that
-#      reaches uploads (the classic web-shell path) stays vanilla and does not
-#      parse, also after a restart. (If the volume is read-only, the served
-#      uploads are an untransformed copy instead.)
+#   1. uploads: the base entrypoint has made /var/www/scrambled/wp-content/uploads
+#      a symlink to the volume's /var/www/html/wp-content/uploads
+#      (EE_APP_EXCLUDE, always set by docker-ee-wordpress-entrypoint): media
+#      persist and are never copied or transformed, so a PHP file that
+#      reaches uploads (the classic web-shell path) stays vanilla and does
+#      not parse, also after a restart. Verified here (fail closed).
 #   2. runtime code changes: an mu-plugin sets DISALLOW_FILE_MODS (unless
 #      already defined, or EE_WORDPRESS_ALLOW_FILE_MODS=true). Plugins, themes,
 #      core and language packs installed or updated from wp-admin would be
@@ -58,24 +58,11 @@ translate_snippet() {
     rm -f "$in" "$out"
 }
 
-# 1. uploads: persistent, never transformed
-src_up="$APP_ROOT/wp-content/uploads"
-dst_up="$SCRAMBLED_ROOT/wp-content/uploads"
-if [ ! -d "$src_up" ] && mkdir -p "$src_up" 2>/dev/null; then
-    chown "$(stat -c '%u:%g' "$APP_ROOT/wp-content")" "$src_up"
-fi
-rm -rf "$dst_up"
-if [ -d "$src_up" ] && [ -w "$src_up" ]; then
-    ln -sfnT "$src_up" "$dst_up"
-    log "uploads: $dst_up -> $src_up (persistent, never transformed)"
-else
-    # read-only source: serve an UNtransformed copy (uploads must never be
-    # turned into dialect code), writable but ephemeral
-    mkdir -p "$dst_up"
-    [ -d "$src_up" ] && cp -a "$src_up/." "$dst_up/"
-    chown www-data:www-data "$dst_up"
-    log "uploads: $src_up is not writable; serving an untransformed, ephemeral copy"
-fi
+# 1. uploads: must be the base's EE_APP_EXCLUDE link to the volume, never a
+#    transformed copy
+[ "$(readlink "$SCRAMBLED_ROOT/wp-content/uploads" || true)" = "$APP_ROOT/wp-content/uploads" ] \
+    || die "$SCRAMBLED_ROOT/wp-content/uploads is not a link to $APP_ROOT/wp-content/uploads (EE_APP_EXCLUDE='${EE_APP_EXCLUDE:-}')"
+log "uploads: served from $APP_ROOT/wp-content/uploads (EE_APP_EXCLUDE: not copied, never transformed)"
 
 # 2. runtime code changes disabled (mu-plugin, in the dialect)
 mu="$SCRAMBLED_ROOT/wp-content/mu-plugins"

@@ -71,16 +71,15 @@ It checks response bodies, never just HTTP status:
 - **The tests can fail:** an unscrambled control run must show `INJECTED` for
   every probe, and serving untransformed sources must fail the success suite.
 
-## Legacy images (deprecated, unprotected)
+## Legacy images (removed)
 
-The older `ghcr.io/encrypted-execution/encrypted-wordpress-php8.5-apache` image
-and the `latest/`, `beta/` and `wordpress-php-base/` trees it was built from are
-**superseded and provide no protection**: that image ships no scrambling
-dictionary, and with `SCRAMBLE_ON_START=true` it logs
-`WARNING: Dictionary file not found ... PHP files copied but NOT scrambled` and
-serves vanilla PHP (injected code executes). It is no longer built by CI. Do not
-use it. `SOLUTION.md`, `TESTING_STATUS.md`, `ACTION_PLAN.md` and
-`DELETE_OLD_IMAGES.md` describe that legacy effort.
+An earlier pipeline built `ghcr.io/encrypted-execution/encrypted-wordpress-php8.5-apache`
+from docker-library-style `latest/` and `beta/` trees. It shipped no scrambling
+dictionary, so even with `SCRAMBLE_ON_START=true` it served vanilla PHP and
+injected code executed. That image has been deleted from GHCR, and its trees,
+templating scripts and planning docs were removed from this repository (they
+remain in git history). Use `ghcr.io/encrypted-execution/encrypted-wordpress`
+above.
 
 This repository started from the [Docker Official WordPress Image](https://github.com/docker-library/wordpress);
 thanks to the Docker Community for it.

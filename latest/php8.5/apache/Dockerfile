@@ -5,16 +5,14 @@
 # docker-library/wordpress latest/php8.5/apache (upstream commit d1af224,
 # WordPress 7.2), unchanged except for:
 #   * FROM ghcr.io/encrypted-execution/php:8.5-apache instead of php:8.5-apache.
-#     That image is php:8.5-apache whose interpreter (Apache mod_php + CLI) is
+#     That image is php:8.5-apache (Debian trixie, as upstream) whose interpreter (Apache mod_php + CLI) is
 #     swapped at container start for one that only understands a private
 #     scrambled PHP dialect, generated per container. At rest (i.e. during this
 #     build) the vanilla interpreter is live, so docker-php-ext-install / pecl
 #     below work exactly as upstream; the extensions are ABI compatible with
 #     the scrambled build (only the lexer differs).
-#   * libheif-plugin-* dropped (the base is Debian bookworm, upstream's is
-#     trixie; see below)
 #   * the "encrypted-execution glue" section at the end (entrypoint chaining,
-#     uploads handling, runtime-code policy, base-image labels).
+#     EE_APP_EXCLUDE for uploads, runtime-code policy, base-image labels).
 #
 # CI pins the base by digest: --build-arg PHP_BASE=ghcr.io/encrypted-execution/php:8.5-apache@sha256:...
 # and records it in the org.opencontainers.image.base.* labels, which the
@@ -29,10 +27,10 @@ RUN set -eux; \
 	apt-get install -y --no-install-recommends \
 # Ghostscript is required for rendering PDF previews
 		ghostscript \
-# (upstream also installs libheif-plugin-aomenc and libheif-plugin-x265 here,
-# https://github.com/docker-library/wordpress/issues/996; those packages exist
-# only in trixie. The encrypted-execution base is bookworm, whose libheif1
-# links the AV1/HEVC encoders directly.)
+# pull in AV1 & HEVC image encoding (and not just decoding)
+# https://github.com/docker-library/wordpress/issues/996
+		libheif-plugin-aomenc \
+		libheif-plugin-x265 \
 	; \
 	rm -rf /var/lib/apt/lists/*
 
@@ -194,19 +192,27 @@ RUN ln -svfT docker-entrypoint.sh /usr/local/bin/docker-ensure-installed.sh
 #
 # Start-up order (docker-ee-wordpress-entrypoint):
 #   1. upstream docker-entrypoint.sh (unmodified, "ensure installed" mode):
-#      copy WordPress into /var/www/html if missing, write wp-config.php
+#      copy WordPress into /var/www/html if missing, write wp-config.php;
+#      make sure wp-content/uploads exists and is in EE_APP_EXCLUDE
 #   2. the base image's docker-ee-entrypoint: per-container dialect, scrambled
 #      interpreter swapped in and self-checked, /var/www/html deep-copied to
-#      /var/www/scrambled and transformed, Apache pointed at the copy
-#   3. ee-wordpress-post-transform: WordPress specifics (uploads stay in the
-#      volume and are never transformed, runtime code changes disabled,
-#      WORDPRESS_CONFIG_EXTRA translated into the dialect)
+#      /var/www/scrambled and transformed, except the EE_APP_EXCLUDE paths,
+#      which are symlinked to the volume (uploads: persistent, not copied,
+#      never transformed), Apache pointed at the copy
+#   3. ee-wordpress-post-transform: WordPress specifics (verifies the uploads
+#      link, disables runtime code changes, translates WORDPRESS_CONFIG_EXTRA
+#      into the dialect)
 #   4. apache2-foreground
 # Every step fails closed: the container never serves vanilla PHP by accident.
 COPY docker-ee-wordpress-entrypoint ee-wordpress-post-transform /usr/local/bin/
 # a no-op command whose name starts with "apache2", so the upstream script
 # applies its Apache user/group logic and then exits instead of exec'ing Apache
 RUN ln -svfT /bin/true /usr/local/bin/apache2-ee-installed
+
+# Data directories served from the volume as-is (base-image feature).
+# wp-content/uploads is always excluded, even if you set EE_APP_EXCLUDE
+# yourself: your entries are added to it (docker-ee-wordpress-entrypoint).
+ENV EE_APP_EXCLUDE=wp-content/uploads
 
 ARG PHP_BASE
 ARG PHP_BASE_DIGEST=

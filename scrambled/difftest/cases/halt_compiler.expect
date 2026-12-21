@@ -1,5 +1,0 @@
-data=[raw ?> <?php echo 'not code'; } ) ; data
-]
-
---- stderr ---
---- exit 0

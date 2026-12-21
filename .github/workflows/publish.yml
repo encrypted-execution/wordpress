@@ -1,37 +1,94 @@
-name: Build, Test, and Publish Docker Image
+name: publish
 
-# Builds the drop-in scrambled WordPress image (scrambled/), proves it works
-# end-to-end (boot + WordPress install + site checks under the dialect via
-# scrambled/test.sh), and publishes the *exact image that passed the test* to
-# GHCR so it can be pulled as a drop-in replacement for the official wordpress
-# image.
+# Publishes ghcr.io/encrypted-execution/wordpress from latest/php8.5/apache,
+# with docker-library/wordpress style tags:
 #
-# NOTE ON SECURITY: a published image bakes ONE dialect that is visible inside
-# the image, so it is a convenience/demo drop-in. For real moving-target
-# protection, build your own image with a private --seed (see scrambled/README).
-
+#   <wp>-php8.5-apache  <wp-minor>-php8.5-apache  <wp-major>-php8.5-apache
+#   php8.5-apache  php8.5  latest          (e.g. 7.2.0-, 7.2-, 7-php8.5-apache)
+#   <sha>-php8.5-apache  (+ -amd64 / -arm64 per architecture)
+#
+# Per architecture: native build (ubuntu-latest / ubuntu-24.04-arm) FROM the
+# base pinned by digest, the full test suite on that exact image, and only
+# then a push of an arch-suffixed tag. The manifest job moves the shared tags
+# only if every architecture passed.
+#
+# Transition: the retired ghcr.io/encrypted-execution/encrypted-wordpress:latest
+# is re-pointed at the same multi-arch image (see README, Deprecated).
+#
+# Rebuilds when the base image changes:
+#   * repository_dispatch "php-base-updated" (sent by encrypted-execution/php
+#     after it publishes; payload optional, e.g. {"digest": "sha256:..."})
+#   * a daily schedule that compares the base's current digest with the
+#     org.opencontainers.image.base.digest label of the published
+#     php8.5-apache image, and rebuilds only if they differ (or the image is
+#     missing)
 on:
   push:
     branches:
       - main
-    tags:
-      - 'v*'
     paths:
-      - 'scrambled/**'
+      - 'latest/**'
+      - 'tests/**'
       - '.github/workflows/publish.yml'
   workflow_dispatch:
+  repository_dispatch:
+    types: [php-base-updated]
+  schedule:
+    - cron: '41 5 * * *'   # daily 05:41 UTC: base-image digest check
+
+# One publish run per commit at a time: a second run for the same commit
+# (re-run, base update racing a push) waits instead of racing on the tags.
+concurrency:
+  group: publish-${{ github.workflow }}-${{ github.sha }}
+  cancel-in-progress: false
 
 env:
-  REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository_owner }}/encrypted-wordpress
+  IMAGE: ghcr.io/encrypted-execution/wordpress
+  LEGACY_IMAGE: ghcr.io/encrypted-execution/encrypted-wordpress
+  PHP_BASE: ghcr.io/encrypted-execution/php:8.5-apache
+  VARIANT: php8.5-apache
 
 jobs:
-  # Build and test NATIVELY on each architecture (PHP is compiled in the image
-  # build; emulation would be far too slow). Each arch pushes only an
-  # arch-suffixed tag; :latest moves in the manifest job, and only if every
-  # architecture passed the success + negative suites.
-  build-test-and-publish:
-    name: Build, test and push (${{ matrix.arch }})
+  base:
+    name: Resolve base image
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.r.outputs.digest }}
+      build: ${{ steps.r.outputs.build }}
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - id: r
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          PAYLOAD: ${{ toJSON(github.event.client_payload) }}
+        run: |
+          set -euo pipefail
+          digest="$(docker buildx imagetools inspect "$PHP_BASE" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          [[ "$digest" == sha256:* ]] || { echo "::error::cannot resolve $PHP_BASE"; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "base $PHP_BASE = $digest"
+          if [ "$EVENT" = repository_dispatch ]; then
+            echo "dispatch payload: $PAYLOAD"
+          fi
+          build=true
+          if [ "$EVENT" = schedule ]; then
+            published="$(docker buildx imagetools inspect "$IMAGE:$VARIANT" --format '{{json .Image}}' 2>/dev/null \
+              | jq -r '[.[]?.config.Labels["org.opencontainers.image.base.digest"]] | unique | join(",")' || true)"
+            echo "published $IMAGE:$VARIANT was built on: ${published:-<none>}"
+            if [ "$published" = "$digest" ]; then
+              build=false
+              echo "base unchanged; nothing to rebuild"
+            else
+              echo "base changed (or image missing): rebuilding"
+            fi
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build, test, push (${{ matrix.arch }})
+    needs: base
+    if: needs.base.outputs.build == 'true'
     strategy:
       fail-fast: true
       matrix:
@@ -45,79 +102,108 @@ jobs:
     permissions:
       contents: read
       packages: write
+    env:
+      WP_IMAGE: ee-wordpress:publish
     steps:
-      - name: Checkout code
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      # SUCCESS suite (WP renders correct content, no PHP errors in bodies) +
-      # NEGATIVE suite (4 vanilla payloads must not execute) + SELFTEST (the
-      # success suite must fail when transforms are broken).
-      - name: Scrambled (all factors) - success + negative suites + selftest
-        working-directory: scrambled
+      - name: Build latest/php8.5/apache on ${{ env.PHP_BASE }}@${{ needs.base.outputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          d="${{ needs.base.outputs.digest }}"
+          docker build --load --build-arg PHP_BASE="$PHP_BASE@$d" --build-arg PHP_BASE_DIGEST="$d" \
+            -t "$WP_IMAGE" latest/php8.5/apache
+          # the WordPress version in the image must be the one the tags will claim
+          want="$(sed -n "s/^[[:space:]]*version='\([0-9.]*\)';.*/\1/p" latest/php8.5/apache/Dockerfile)"
+          have="$(docker run --rm --entrypoint php.vanilla "$WP_IMAGE" -r 'include "/usr/src/wordpress/wp-includes/version.php"; echo $wp_version;')"
+          echo "WordPress: Dockerfile $want, image $have"
+          [ -n "$want" ] && [ "$want" = "$have" ]
+
+      - name: Scrambled (per-container dialect, all factors) - full suite + selftest
         env:
-          SCRAMBLE_FACTORS: all
-          SCRAMBLE_SEED: ci-${{ github.run_id }}
           SCRAMBLE_ON_START: 'true'
           SELFTEST: '1'
-        run: ./test.sh
+        run: tests/test.sh
 
-      # Unscrambled control run: the NEGATIVE suite must see every payload
-      # execute (proves it can fail), and WordPress must still work.
+      - name: WordPress core compile differential (lint + opcode dumps)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/wpcore"
+          docker run --rm -e CORPUS=/usr/src/wordpress -v "$PWD/tests/difftest:/difftest:ro" \
+            -v "$RUNNER_TEMP/wpcore:/results" "$WP_IMAGE" /difftest/corpus-diff.sh 2>&1 | sed '/^  [0-9]*\/[0-9]*$/d'
+
       - name: Unscrambled control - negative suite must detect injection
-        working-directory: scrambled
         env:
-          SCRAMBLE_FACTORS: all
-          SCRAMBLE_SEED: ci-${{ github.run_id }}
           SCRAMBLE_ON_START: 'false'
-        run: ./test.sh
+        run: tests/test.sh
 
-      - name: Log in to Container Registry
-        uses: docker/login-action@v3
+      - uses: docker/login-action@v3
         with:
-          registry: ${{ env.REGISTRY }}
+          registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push the tested image (arch-specific tag)
+        shell: bash
         run: |
-          set -Eeuo pipefail
-          SRC=scrambled-wordpress:latest          # built + tested above
-          BASE=${REGISTRY}/${IMAGE_NAME}
-          SHA=$(git rev-parse --short HEAD)
-          docker tag "$SRC" "${BASE}:main-${SHA}-${{ matrix.arch }}"
-          docker push "${BASE}:main-${SHA}-${{ matrix.arch }}"
-
-      - name: Cleanup
-        if: always()
-        working-directory: scrambled
-        run: docker compose down -v || true
+          tag="$IMAGE:${{ github.sha }}-$VARIANT-${{ matrix.arch }}"
+          docker tag "$WP_IMAGE" "$tag"
+          # Both arch jobs push concurrently; arch-independent layers can race
+          # on GHCR ("unknown blob" / "denied"). Pushes are idempotent: retry.
+          for attempt in 1 2 3 4 5; do
+            if docker push "$tag"; then break; fi
+            if [ "$attempt" = 5 ]; then echo "push failed after 5 attempts" >&2; exit 1; fi
+            echo "push attempt $attempt failed; retrying in $((attempt*15))s" >&2
+            sleep $((attempt*15))
+          done
 
   manifest:
-    name: Publish multi-arch :latest
-    needs: build-test-and-publish
+    name: Publish multi-arch tags
+    needs: [base, build]
+    if: needs.base.outputs.build == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
-      - name: Checkout code
+      - name: Checkout
         uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
-      - name: Log in to Container Registry
-        uses: docker/login-action@v3
+      - uses: docker/login-action@v3
         with:
-          registry: ${{ env.REGISTRY }}
+          registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Create multi-arch :latest and :main-<sha>
+      - name: Publish multi-arch tags
+        shell: bash
         run: |
-          set -Eeuo pipefail
-          BASE=${REGISTRY}/${IMAGE_NAME}
-          SHA=$(git rev-parse --short HEAD)
-          docker buildx imagetools create \
-            -t "${BASE}:latest" -t "${BASE}:main-${SHA}" \
-            "${BASE}:main-${SHA}-amd64" "${BASE}:main-${SHA}-arm64"
-          docker buildx imagetools inspect "${BASE}:latest"
+          set -euo pipefail
+          src="$IMAGE:${{ github.sha }}-$VARIANT"
+          v="$(sed -n "s/^[[:space:]]*version='\([0-9.]*\)';.*/\1/p" latest/php8.5/apache/Dockerfile)"
+          [[ "$v" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::WordPress version '$v'"; exit 1; }
+          full="$v"; [[ "$v" =~ ^[0-9]+\.[0-9]+$ ]] && full="$v.0"   # upstream tags 7.2 as 7.2.0
+          minor="${full%.*}"; major="${full%%.*}"
+          # both arch images must be built on the same, expected base
+          for arch in amd64 arm64; do
+            b="$(docker buildx imagetools inspect "$src-$arch" --format '{{json .Image.Config.Labels}}' | jq -r '."org.opencontainers.image.base.digest"')"
+            echo "$arch: base $b"
+            [ "$b" = "${{ needs.base.outputs.digest }}" ] || { echo "::error::$arch built on $b"; exit 1; }
+          done
+          tags=(
+            "$IMAGE:$full-$VARIANT" "$IMAGE:$minor-$VARIANT" "$IMAGE:$major-$VARIANT"
+            "$IMAGE:$VARIANT" "$IMAGE:php8.5" "$IMAGE:latest" "$src"
+            "$LEGACY_IMAGE:latest"
+          )
+          args=(); for t in "${tags[@]}"; do args+=(-t "$t"); done
+          for attempt in 1 2 3; do
+            if docker buildx imagetools create "${args[@]}" "$src-amd64" "$src-arm64"; then break; fi
+            [ "$attempt" = 3 ] && exit 1
+            sleep $((attempt*15))
+          done
+          for t in "${tags[@]}"; do echo "published $t"; done
+          docker buildx imagetools inspect "$IMAGE:$VARIANT"

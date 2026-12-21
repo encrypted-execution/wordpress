@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# WordPress-specific start-up step, run (as root) after the base image's
+# docker-ee-entrypoint has activated the scrambled interpreter and transformed
+# /var/www/html into /var/www/scrambled, and before Apache starts:
+#
+#   ee-wordpress-post-transform apache2-foreground
+#
+# With scrambling ON (the default):
+#   1. uploads: /var/www/scrambled/wp-content/uploads becomes a symlink to the
+#      volume's /var/www/html/wp-content/uploads, so media persist across
+#      container re-creation. Uploads are NEVER transformed: a PHP file that
+#      reaches uploads (the classic web-shell path) stays vanilla and does not
+#      parse, also after a restart. (If the volume is read-only, the served
+#      uploads are an untransformed copy instead.)
+#   2. runtime code changes: an mu-plugin sets DISALLOW_FILE_MODS (unless
+#      already defined, or EE_WORDPRESS_ALLOW_FILE_MODS=true). Plugins, themes,
+#      core and language packs installed or updated from wp-admin would be
+#      written as vanilla PHP into the served tree and could not run, and core
+#      auto-updates would break the site. Add code to /var/www/html and
+#      restart instead (README).
+#   3. WORDPRESS_CONFIG_EXTRA(_FILE), which wp-config.php eval()s on every
+#      request under the scrambled interpreter, is translated into the dialect.
+# Any failure stops the container (fail closed).
+# With SCRAMBLE_ON_START=false (vanilla, unprotected) it does nothing.
+set -Eeuo pipefail
+
+APP_ROOT="${APP_ROOT:-/var/www/html}"
+SCRAMBLED_ROOT="${SCRAMBLED_ROOT:-/var/www/scrambled}"
+TOKEN_MAP="${EE_STATE_DIR:-/var/lib/encrypted-execution}/token-map.json"
+TRANSFORMER="${TRANSFORMER:-/usr/local/bin/ee-transform.php}"
+VANILLA_PHP=/usr/local/bin/php.vanilla
+MODDIR="${EE_APACHE_MODDIR:-/usr/lib/apache2/modules}"
+
+log() { echo "[encrypted-execution] wordpress: $*" >&2; }
+die() { echo "[encrypted-execution] FATAL: wordpress: $*" >&2; echo "[encrypted-execution] refusing to start (fail closed)" >&2; exit 1; }
+trap 'die "post-transform failed at line $LINENO: $BASH_COMMAND"' ERR
+# same rule as the base entrypoint: only an explicit "off" disables scrambling
+is_off() { case "${1:-}" in 0|false|FALSE|False|no|NO|No|off|OFF|Off) return 0;; *) return 1;; esac; }
+is_on() { case "${1:-}" in 1|true|TRUE|True|yes|YES|Yes|on|ON|On) return 0;; *) return 1;; esac; }
+
+if is_off "${SCRAMBLE_ON_START:-true}"; then
+    exec "$@"
+fi
+
+# the base entrypoint must have done its part
+cmp -s "$MODDIR/libphp.so" "$MODDIR/libphp.so.scrambled" || die "Apache's libphp.so is not the scrambled build"
+[ -s "$TOKEN_MAP" ] || die "token map $TOKEN_MAP missing"
+[ -f "$SCRAMBLED_ROOT/wp-includes/version.php" ] || die "no transformed WordPress in $SCRAMBLED_ROOT"
+
+# translate STDIN (PHP code without an open tag, as eval() takes it) into the dialect
+translate_snippet() {
+    local in out
+    in="$(mktemp)"; out="$(mktemp)"
+    { printf '<?php\n'; cat; } > "$in"
+    "$VANILLA_PHP" "$TRANSFORMER" "$in" "$out" "$TOKEN_MAP" >/dev/null
+    [ "$(head -c 6 "$out" | tr '\n' N)" = '<?phpN' ] || die "unexpected transformer output for a config snippet"
+    tail -c +7 "$out"
+    rm -f "$in" "$out"
+}
+
+# 1. uploads: persistent, never transformed
+src_up="$APP_ROOT/wp-content/uploads"
+dst_up="$SCRAMBLED_ROOT/wp-content/uploads"
+if [ ! -d "$src_up" ] && mkdir -p "$src_up" 2>/dev/null; then
+    chown "$(stat -c '%u:%g' "$APP_ROOT/wp-content")" "$src_up"
+fi
+rm -rf "$dst_up"
+if [ -d "$src_up" ] && [ -w "$src_up" ]; then
+    ln -sfnT "$src_up" "$dst_up"
+    log "uploads: $dst_up -> $src_up (persistent, never transformed)"
+else
+    # read-only source: serve an UNtransformed copy (uploads must never be
+    # turned into dialect code), writable but ephemeral
+    mkdir -p "$dst_up"
+    [ -d "$src_up" ] && cp -a "$src_up/." "$dst_up/"
+    chown www-data:www-data "$dst_up"
+    log "uploads: $src_up is not writable; serving an untransformed, ephemeral copy"
+fi
+
+# 2. runtime code changes disabled (mu-plugin, in the dialect)
+mu="$SCRAMBLED_ROOT/wp-content/mu-plugins"
+if is_on "${EE_WORDPRESS_ALLOW_FILE_MODS:-false}"; then
+    log "EE_WORDPRESS_ALLOW_FILE_MODS=true: wp-admin may install/update code; such code is vanilla PHP and will NOT run until the next start re-transforms /var/www/html"
+else
+    mkdir -p "$mu"
+    tmp="$(mktemp)"
+    cat > "$tmp" <<'PHP'
+<?php
+/**
+ * Plugin Name: Encrypted Execution: no runtime code changes
+ * Description: Code installed or updated from wp-admin would be vanilla PHP, which this site's scrambled interpreter rejects. Add plugins/themes to /var/www/html and restart the container instead.
+ */
+if ( ! defined( 'DISALLOW_FILE_MODS' ) ) {
+	define( 'DISALLOW_FILE_MODS', true );
+}
+PHP
+    "$VANILLA_PHP" "$TRANSFORMER" "$tmp" "$mu/ee-disallow-file-mods.php" "$TOKEN_MAP" >/dev/null
+    rm -f "$tmp"
+    chmod 0644 "$mu/ee-disallow-file-mods.php"
+    log "runtime code changes from wp-admin disabled (DISALLOW_FILE_MODS; EE_WORDPRESS_ALLOW_FILE_MODS=true to allow)"
+fi
+
+# 3. operator-supplied config code eval()'d by wp-config.php
+if [ -n "${WORDPRESS_CONFIG_EXTRA_FILE:-}" ]; then
+    [ -r "$WORDPRESS_CONFIG_EXTRA_FILE" ] || die "WORDPRESS_CONFIG_EXTRA_FILE $WORDPRESS_CONFIG_EXTRA_FILE is not readable"
+    mkdir -p /run/encrypted-execution
+    translate_snippet < "$WORDPRESS_CONFIG_EXTRA_FILE" > /run/encrypted-execution/wordpress-config-extra
+    chmod 0644 /run/encrypted-execution/wordpress-config-extra
+    export WORDPRESS_CONFIG_EXTRA_FILE=/run/encrypted-execution/wordpress-config-extra
+    log "WORDPRESS_CONFIG_EXTRA_FILE translated into the dialect"
+fi
+if [ -n "${WORDPRESS_CONFIG_EXTRA:-}" ]; then
+    WORDPRESS_CONFIG_EXTRA="$(translate_snippet <<<"$WORDPRESS_CONFIG_EXTRA")"
+    export WORDPRESS_CONFIG_EXTRA
+    log "WORDPRESS_CONFIG_EXTRA translated into the dialect"
+fi
+
+trap - ERR
+log "ready: serving $SCRAMBLED_ROOT (transformed from $APP_ROOT)"
+exec "$@"

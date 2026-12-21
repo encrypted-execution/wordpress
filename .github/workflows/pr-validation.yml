@@ -1,0 +1,71 @@
+name: pr-validation
+
+# PR gate for ghcr.io/encrypted-execution/wordpress (latest/php8.5/apache).
+# Per architecture, natively: build the image FROM the current
+# ghcr.io/encrypted-execution/php:8.5-apache (pinned by digest for the run),
+# then
+#   * tests/test.sh, scrambled (per-container dialect, SELFTEST=1): success,
+#     invariants, extensions, plugins, 4 injection probes, per-container
+#     cross-dialect rejection, restart, selftest
+#   * WordPress core compile differential (lint + opcode dumps)
+#   * tests/test.sh, unscrambled CONTROL: every injection probe must execute
+# Job names are the REQUIRED status checks on main; keep them stable.
+on:
+  # No path filter: this is a REQUIRED check on main, and a path-filtered
+  # required check never reports on unrelated PRs, blocking them forever.
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: pr-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PHP_BASE: ghcr.io/encrypted-execution/php:8.5-apache
+  WP_IMAGE: ee-wordpress:ci
+
+jobs:
+  test:
+    name: Full scrambled WordPress (all factors, ${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build latest/php8.5/apache on the current base (pinned by digest)
+        shell: bash
+        run: |
+          set -euo pipefail
+          digest="$(docker buildx imagetools inspect "$PHP_BASE" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          echo "base: $PHP_BASE@$digest"
+          docker build --load \
+            --build-arg PHP_BASE="$PHP_BASE@$digest" --build-arg PHP_BASE_DIGEST="$digest" \
+            -t "$WP_IMAGE" latest/php8.5/apache
+
+      - name: Scrambled (per-container dialect, all factors) - full suite + selftest
+        env:
+          SCRAMBLE_ON_START: 'true'
+          SELFTEST: '1'
+        run: tests/test.sh
+
+      - name: WordPress core compile differential (lint + opcode dumps)
+        shell: bash   # -eo pipefail: the progress filter must not mask a failure
+        run: |
+          mkdir -p "$RUNNER_TEMP/wpcore"
+          docker run --rm -e CORPUS=/usr/src/wordpress -v "$PWD/tests/difftest:/difftest:ro" \
+            -v "$RUNNER_TEMP/wpcore:/results" "$WP_IMAGE" /difftest/corpus-diff.sh 2>&1 | sed '/^  [0-9]*\/[0-9]*$/d'
+
+      # Unscrambled control run: the NEGATIVE suite must see every payload
+      # execute (proves it can fail), and WordPress must still work.
+      - name: Unscrambled control - negative suite must detect injection
+        env:
+          SCRAMBLE_ON_START: 'false'
+        run: tests/test.sh

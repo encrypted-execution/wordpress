@@ -1,6 +1,0 @@
-truefrom include
-from include
-bool(true)
-
---- stderr ---
---- exit 0

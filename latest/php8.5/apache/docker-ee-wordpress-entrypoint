@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Entrypoint of ghcr.io/encrypted-execution/wordpress:<wp>-php8.5-apache.
+#
+# Composes two unmodified entrypoints:
+#   docker-entrypoint.sh  upstream docker-library/wordpress: populates
+#                         /var/www/html (the volume) with WordPress and writes
+#                         wp-config.php from WORDPRESS_* variables
+#   docker-ee-entrypoint  ghcr.io/encrypted-execution/php: builds this
+#                         container's dialect, swaps in the scrambled
+#                         interpreter, deep-copies /var/www/html to
+#                         /var/www/scrambled, transforms it, and points Apache
+#                         at the copy (fail closed)
+# and then runs ee-wordpress-post-transform (WordPress specifics) before Apache.
+#
+# /var/www/html is the trusted SOURCE (what you mount, persist and back up);
+# /var/www/scrambled is what Apache serves, regenerated at every start.
+set -Eeuo pipefail
+
+if [[ "${1-}" == apache2* ]]; then
+    # 1. upstream WordPress setup, then exit (apache2-ee-installed is /bin/true;
+    #    its "apache2" prefix selects upstream's Apache user/group handling)
+    docker-ensure-installed.sh apache2-ee-installed
+    # 2-4. base image entrypoint -> post-transform step -> Apache
+    exec docker-ee-entrypoint ee-wordpress-post-transform "$@"
+fi
+
+# any other command (php, bash, ...): the base entrypoint, as in ghcr.io/encrypted-execution/php
+exec docker-ee-entrypoint "$@"

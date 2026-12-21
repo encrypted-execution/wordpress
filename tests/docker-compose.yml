@@ -1,0 +1,45 @@
+# Test harness for tests/test.sh (not the README quickstart; see README.md).
+# The image under test is built by test.sh (or by CI) and passed as WP_IMAGE.
+services:
+  db:
+    image: mariadb:11
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD: wordpress
+      MARIADB_ROOT_PASSWORD: rootpass
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks: [wpnet]
+
+  wordpress:
+    image: ${WP_IMAGE:-ee-wordpress:test}
+    ports:
+      - "${WP_PORT:-8080}:80"
+    environment:
+      SCRAMBLE_ON_START: ${SCRAMBLE_ON_START:-true}
+      # empty: a fresh random dialect for this container (the image default)
+      SCRAMBLE_SEED: ${SCRAMBLE_SEED:-}
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: wordpress
+      WORDPRESS_DB_NAME: wordpress
+      WORDPRESS_CONFIG_EXTRA: ${WORDPRESS_CONFIG_EXTRA:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - wp_data:/var/www/html
+    networks: [wpnet]
+
+volumes:
+  db_data:
+  wp_data:
+
+networks:
+  wpnet:

@@ -9,6 +9,7 @@ name: pr-validation
 #     cross-dialect rejection, restart, selftest
 #   * WordPress core compile differential (lint + opcode dumps)
 #   * tests/test.sh, unscrambled CONTROL: every injection probe must execute
+#   * both again with SCRAMBLE_OPEN_TAG=true (opt-in secret open tags)
 # Job names are the REQUIRED status checks on main; keep them stable.
 on:
   # No path filter: this is a REQUIRED check on main, and a path-filtered
@@ -62,6 +63,21 @@ jobs:
           mkdir -p "$RUNNER_TEMP/wpcore"
           docker run --rm -e CORPUS=/usr/src/wordpress -v "$PWD/tests/difftest:/difftest:ro" \
             -v "$RUNNER_TEMP/wpcore:/results" "$WP_IMAGE" /difftest/corpus-diff.sh 2>&1 | sed '/^  [0-9]*\/[0-9]*$/d'
+
+      # Opt-in secret open tags of the base image (SCRAMBLE_OPEN_TAG): the full
+      # suite again, plus the OPEN TAG checks (WORDPRESS_CONFIG_EXTRA set by
+      # test.sh; planted vanilla probes trapped at the open tag and logged).
+      - name: Scrambled + SCRAMBLE_OPEN_TAG=true (secret open tags, WORDPRESS_CONFIG_EXTRA, trapped probes logged)
+        env:
+          SCRAMBLE_ON_START: 'true'
+          SCRAMBLE_OPEN_TAG: 'true'
+        run: tests/test.sh
+
+      - name: Unscrambled control with SCRAMBLE_OPEN_TAG=true - negative suite must detect injection
+        env:
+          SCRAMBLE_ON_START: 'false'
+          SCRAMBLE_OPEN_TAG: 'true'
+        run: tests/test.sh
 
       # Unscrambled control run: the NEGATIVE suite must see every payload
       # execute (proves it can fail), and WordPress must still work.

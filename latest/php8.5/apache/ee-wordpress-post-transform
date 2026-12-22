@@ -47,14 +47,18 @@ cmp -s "$MODDIR/libphp.so" "$MODDIR/libphp.so.scrambled" || die "Apache's libphp
 [ -s "$TOKEN_MAP" ] || die "token map $TOKEN_MAP missing"
 [ -f "$SCRAMBLED_ROOT/wp-includes/version.php" ] || die "no transformed WordPress in $SCRAMBLED_ROOT"
 
-# translate STDIN (PHP code without an open tag, as eval() takes it) into the dialect
+# translate STDIN (PHP code without an open tag, as eval() takes it) into the
+# dialect: transform `<?php\n` + snippet, then strip the open tag again. With
+# SCRAMBLE_OPEN_TAG the dialect's open tag is a secret one (the token map's
+# "<?php" entry), so strip whatever the map says the tag is.
 translate_snippet() {
-    local in out
+    local in out tag
     in="$(mktemp)"; out="$(mktemp)"
+    tag="$("$VANILLA_PHP" -r '$m = json_decode(file_get_contents($argv[1]), true); echo $m["<?php"] ?? "<?php";' "$TOKEN_MAP")"
     { printf '<?php\n'; cat; } > "$in"
     "$VANILLA_PHP" "$TRANSFORMER" "$in" "$out" "$TOKEN_MAP" >/dev/null
-    [ "$(head -c 6 "$out" | tr '\n' N)" = '<?phpN' ] || die "unexpected transformer output for a config snippet"
-    tail -c +7 "$out"
+    [ "$(head -c $((${#tag} + 1)) "$out" | tr '\n' N)" = "${tag}N" ] || die "unexpected transformer output for a config snippet"
+    tail -c +$((${#tag} + 2)) "$out"
     rm -f "$in" "$out"
 }
 

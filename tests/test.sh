@@ -37,11 +37,19 @@
 #                restart (uploads are never transformed)
 #   SELFTEST=1   finally serve untransformed sources: the SUCCESS suite must FAIL
 #
+# SCRAMBLE_OPEN_TAG=true (opt-in secret open tags, base image) additionally:
+#   OPEN TAG     the dialect has secret open tags and served files start with
+#                one; WORDPRESS_CONFIG_EXTRA is translated (its constants are
+#                defined at runtime); every planted vanilla probe that is
+#                requested or included is trapped: "encrypted-execution: vanilla
+#                PHP open tag ... rejected" in the container log
+#
 # SCRAMBLE_ON_START=false (unscrambled CONTROL): the SUCCESS suite must pass and
 # the NEGATIVE suite must see EVERY probe execute -- proof that it can fail.
 #
 # Env: WP_IMAGE (ee-wordpress:test; built from latest/php8.5/apache if absent),
 # SCRAMBLE_ON_START (true), SCRAMBLE_SEED (empty = random per container),
+# SCRAMBLE_OPEN_TAG (empty = the image default, off),
 # SELFTEST (0), WP_PORT (8080; B uses WP_PORT+1), COMPOSE_PROJECT_NAME (eewp).
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -49,6 +57,7 @@ cd "$(dirname "$0")"
 export WP_IMAGE="${WP_IMAGE:-ee-wordpress:test}"
 export SCRAMBLE_ON_START="${SCRAMBLE_ON_START:-true}"
 export SCRAMBLE_SEED="${SCRAMBLE_SEED:-}"
+export SCRAMBLE_OPEN_TAG="${SCRAMBLE_OPEN_TAG:-}"
 export WP_PORT="${WP_PORT:-8080}"
 export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-eewp}"
 if [ -z "${WORDPRESS_CONFIG_EXTRA+set}" ]; then
@@ -77,7 +86,7 @@ if ! docker image inspect "$WP_IMAGE" >/dev/null 2>&1; then
     echo "== building $WP_IMAGE from latest/php8.5/apache =="
     docker build -t "$WP_IMAGE" ../latest/php8.5/apache || { echo "build failed"; exit 1; }
 fi
-echo "== image=$WP_IMAGE scramble=$SCRAMBLE_ON_START seed=${SCRAMBLE_SEED:-<random per container>} selftest=$SELFTEST =="
+echo "== image=$WP_IMAGE scramble=$SCRAMBLE_ON_START open_tag=${SCRAMBLE_OPEN_TAG:-off} seed=${SCRAMBLE_SEED:-<random per container>} selftest=$SELFTEST =="
 cleanup
 docker compose up -d || { echo "compose up failed"; wp_logs | tail -40; exit 1; }
 
@@ -275,6 +284,31 @@ if ! is_off "$SCRAMBLE_ON_START"; then
     [ "$PROBED" = 4 ] && [ "$LEAKED" -eq 0 ] && pass "injection stopped: marker absent for all $PROBED probes" \
         || fail "injection NOT stopped: $LEAKED/$PROBED probes executed"
 
+    if is_true "$SCRAMBLE_OPEN_TAG"; then
+        echo "== OPEN TAG: secret open tags (SCRAMBLE_OPEN_TAG=$SCRAMBLE_OPEN_TAG) =="
+        tag=$(wp_exec "php.vanilla -r '\$m = json_decode(file_get_contents(\$argv[1]), true); echo \$m[\"<?php\"] ?? \"\";' $MAP")
+        head=$(wp_exec 'head -c 40 /var/www/scrambled/wp-includes/load.php')
+        if [[ "$tag" == '<?'?* ]] && [ "${head:0:${#tag}}" = "$tag" ] && ! grep -q '<?php' <<<"$head"; then
+            pass "the dialect has a secret open tag; served files start with it ($tag...), not <?php"
+        else fail "no secret open tag (map: '$tag', load.php starts: '$(head -c 20 <<<"$head")')"; fi
+        # WORDPRESS_CONFIG_EXTRA went through translate_snippet: its code runs
+        wp_exec "printf '%s' '<?php require __DIR__ . \"/wp-load.php\"; echo \"extra=\", json_encode(defined(\"EE_CONFIG_EXTRA\") ? EE_CONFIG_EXTRA : null), \" revisions=\", WP_POST_REVISIONS;' > /tmp/x.php && php.vanilla /usr/local/bin/ee-transform.php /tmp/x.php /var/www/scrambled/ee-extra.php $MAP >/dev/null"
+        r=$(curl -s "$BASE/ee-extra.php"); wp_exec 'rm -f /var/www/scrambled/ee-extra.php'
+        if grep -q 'WORDPRESS_CONFIG_EXTRA translated into the dialect' <<<"$(wp_logs)" && [ "$r" = 'extra={"ok":true} revisions=3' ]; then
+            pass "WORDPRESS_CONFIG_EXTRA translated past the secret open tag and in effect ($r)"
+        else fail "WORDPRESS_CONFIG_EXTRA not in effect: '$(head -c 200 <<<"$r")'"; fi
+        lg=$(wp_logs); nt=0
+        # (uploads is reached through the EE_APP_EXCLUDE link: PHP reports the
+        # resolved /var/www/html path)
+        for f in ee-probe-root.php wp-content/uploads/ee-probe-upload.php wp-content/mu-plugins/ee-probe.php; do
+            if grep -qE "encrypted-execution: vanilla PHP open tag \"<\?php\" in /var/www/(scrambled|html)/$f on line 1 rejected" <<<"$lg"; then nt=$((nt+1))
+            else echo "      no trap line for $f"; fi
+        done
+        [ "$nt" = 3 ] && pass "vanilla probes (docroot, uploads, mu-plugin) trapped at the open tag, each with its log line" \
+            || fail "only $nt/3 probes have a trap line in the log"
+        echo "      $(grep -m1 'vanilla PHP open tag' <<<"$lg")"
+    fi
+
     echo "== SUCCESS suite again after probes are removed =="
     success_suite quiet; rc=$?
     [ "$rc" -eq 0 ] && pass "site healthy after removing probes" || fail "site broken after removing probes ($rc checks)"
@@ -282,7 +316,7 @@ if ! is_off "$SCRAMBLE_ON_START"; then
     echo "== PER-CONTAINER: a second container from the same image =="
     docker run -d --name "$B_NAME" --network "${COMPOSE_PROJECT_NAME}_wpnet" -p "$B_PORT:80" \
         -e WORDPRESS_DB_HOST=db -e WORDPRESS_DB_USER=wordpress -e WORDPRESS_DB_PASSWORD=wordpress \
-        -e WORDPRESS_DB_NAME=wordpress -e SCRAMBLE_SEED="$SCRAMBLE_SEED" \
+        -e WORDPRESS_DB_NAME=wordpress -e SCRAMBLE_SEED="$SCRAMBLE_SEED" -e SCRAMBLE_OPEN_TAG="$SCRAMBLE_OPEN_TAG" \
         -e EE_APP_EXCLUDE=wp-content/cache "$WP_IMAGE" >/dev/null
     if wait_ready "http://localhost:$B_PORT" B "$B_NAME"; then
         lk=$(docker exec "$B_NAME" sh -c 'readlink /var/www/scrambled/wp-content/uploads; readlink /var/www/scrambled/wp-content/cache' | tr '\n' ' ')

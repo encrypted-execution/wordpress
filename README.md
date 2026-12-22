@@ -202,6 +202,7 @@ shows which dialect a container runs).
 | `SCRAMBLE_ON_START` | `true` | `false` serves vanilla PHP with **no protection** (debugging / comparison only; logs a loud warning). |
 | `EE_APP_EXCLUDE` | `wp-content/uploads` | Paths under `/var/www/html` (`:`-separated) served from the volume as-is: not copied, not transformed, so PHP in them does not run. Use it for data directories (e.g. a cache that writes no PHP). Your entries are **added** to `wp-content/uploads`; uploads cannot be dropped from the list. |
 | `EE_WORDPRESS_ALLOW_FILE_MODS` | `false` | `true` re-enables installing/updating code from wp-admin (see below). |
+| `SCRAMBLE_OPEN_TAG` | `false` | Opt-in (base image feature): the dialect also gets secret open tags, so a vanilla `<?php`/`<?=` file is trapped at its open tag and logged (`encrypted-execution: vanilla PHP open tag ... rejected`). `WORDPRESS_CONFIG_EXTRA` keeps working. **Caveat:** WordPress reads plugin and page-template headers with a regex that expects a literal `<?php`, so a header on the **same line** as the open tag (`<?php /* Template Name: Wide */ ?>`, `<?php // Plugin Name: X`) is no longer found and that template/plugin disappears from wp-admin. Put such headers on their own line (the usual docblock) before turning this on. See [the base image](https://github.com/encrypted-execution/php#secret-open-tags-opt-in-scramble_open_tag). |
 
 ### Plugins and themes
 
@@ -252,6 +253,11 @@ HTTP status:
   transformed for container A runs in A (control) and is rejected by B with a
   parse error, and vice versa. `docker restart` keeps the dialect; uploads
   persist; a web shell in uploads is still rejected after the restart.
+* **Secret open tags:** the suite runs again with `SCRAMBLE_OPEN_TAG=true`:
+  everything above, plus served files start with the dialect's secret tag,
+  `WORDPRESS_CONFIG_EXTRA` is in effect, and the planted vanilla probes are
+  trapped at their open tag with an `encrypted-execution: vanilla PHP open
+  tag` line in the log (control: unscrambled, every probe executes).
 * **The tests can fail:** the unscrambled control run must show `INJECTED` for
   every probe, and serving untransformed sources must fail the success suite
   (`SELFTEST=1`).

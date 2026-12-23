@@ -18,12 +18,24 @@
 #                and the marker must not appear in any response
 #
 # SCRAMBLE_ON_START=true (default) additionally:
-#   INVARIANTS   image defaults (scrambling on, per-container dialect); Apache
+#   INVARIANTS   image defaults: every scrambling layer on (SCRAMBLE_FACTORS=all,
+#                per-container dialect, SCRAMBLE_OPEN_TAG=true,
+#                SCRAMBLE_GRAMMAR=true); Apache
 #                runs the scrambled libphp.so; the docroot is the transformed
 #                copy; >1000 files transformed with 0 failures; a dialect
 #                fingerprint is logged; uploads are the persistent,
 #                untransformed volume directory (EE_APP_EXCLUDE, also when the
 #                user sets EE_APP_EXCLUDE); www-data cannot read the token map
+#   LAYERS       each layer is in effect in the running container, read from
+#                the token map and the log: lexical factors (keywords,
+#                operators, symbols, syntax respelled), the per-container
+#                build, secret open tags, scrambled grammar (or, when a run
+#                opts out, that the layer is really off); display_errors is
+#                off under the scrambled Apache module (errors are logged, not
+#                shown: a parse error would show the grammar); WordPress
+#                transform time and first-start time are measured (TIMING)
+#   CONFIG EXTRA WORDPRESS_CONFIG_EXTRA (with an `if`, which the grammar
+#                reorders) is translated into the dialect and in effect
 #   EXTENSIONS   gd, mysqli, zip, intl, exif, imagick, bcmath, opcache are
 #                loaded by the scrambled CLI and the scrambled Apache module
 #   PLUGINS      Hello Dolly (bundled) activates from wp-admin and runs; wp-admin
@@ -32,24 +44,32 @@
 #                dialect (fingerprint); a payload transformed with A's dialect
 #                runs in A (control) and is rejected by B, and vice versa
 #   RESTART      `docker restart` keeps A's dialect; a plugin added to the
-#                /var/www/html volume is transformed and activates; uploads
+#                /var/www/html volume is transformed and activates; a plugin
+#                and page templates whose header is on the open tag's line
+#                (`<?php /* Plugin Name: X */`) are listed by get_plugins() /
+#                get_page_templates() and run; uploads
 #                persist; vanilla PHP in uploads still does not run after the
 #                restart (uploads are never transformed)
 #   SELFTEST=1   finally serve untransformed sources: the SUCCESS suite must FAIL
 #
-# SCRAMBLE_OPEN_TAG=true (opt-in secret open tags, base image) additionally:
+# SCRAMBLE_OPEN_TAG=true (secret open tags, the image default) additionally:
 #   OPEN TAG     the dialect has secret open tags and served files start with
-#                one; WORDPRESS_CONFIG_EXTRA is translated (its constants are
-#                defined at runtime); every planted vanilla probe that is
-#                requested or included is trapped: "encrypted-execution: vanilla
-#                PHP open tag ... rejected" in the container log
+#                one; every planted vanilla probe that is requested or
+#                included is trapped: "encrypted-execution: vanilla PHP open
+#                tag ... rejected" in the container log
+# SCRAMBLE_GRAMMAR=true (scrambled grammar, the image default) additionally:
+#   GRAMMAR      a probe in the dialect's spelling (and secret open tag) but in
+#                vanilla statement order, dropped into the docroot, does not
+#                run: a parse error in the log, nothing in the response body;
+#                the same probe transformed with the grammar runs (control)
 #
 # SCRAMBLE_ON_START=false (unscrambled CONTROL): the SUCCESS suite must pass and
 # the NEGATIVE suite must see EVERY probe execute -- proof that it can fail.
 #
 # Env: WP_IMAGE (ee-wordpress:test; built from latest/php8.5/apache if absent),
 # SCRAMBLE_ON_START (true), SCRAMBLE_SEED (empty = random per container),
-# SCRAMBLE_OPEN_TAG (empty = the image default, off),
+# SCRAMBLE_OPEN_TAG, SCRAMBLE_GRAMMAR (unset = the image default, true; set
+# them to false to test the opt-outs),
 # SELFTEST (0), WP_PORT (8080; B uses WP_PORT+1), COMPOSE_PROJECT_NAME (eewp).
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -57,7 +77,6 @@ cd "$(dirname "$0")"
 export WP_IMAGE="${WP_IMAGE:-ee-wordpress:test}"
 export SCRAMBLE_ON_START="${SCRAMBLE_ON_START:-true}"
 export SCRAMBLE_SEED="${SCRAMBLE_SEED:-}"
-export SCRAMBLE_OPEN_TAG="${SCRAMBLE_OPEN_TAG:-}"
 export WP_PORT="${WP_PORT:-8080}"
 export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-eewp}"
 if [ -z "${WORDPRESS_CONFIG_EXTRA+set}" ]; then
@@ -79,6 +98,10 @@ pass() { echo "PASS  $1"; PASS=$((PASS+1)); }
 fail() { echo "FAIL  $1"; FAIL=$((FAIL+1)); }
 wp_exec() { docker compose exec -T wordpress sh -c "$1" </dev/null; }
 wp_logs() { docker compose logs --no-log-prefix wordpress 2>&1; }
+# dialect_page NAME [MAP] < vanilla source: transform into the served tree as NAME
+dialect_page() {
+    docker compose exec -T wordpress sh -c "cat > /tmp/ee-page.php && php.vanilla /usr/local/bin/ee-transform.php /tmp/ee-page.php /var/www/scrambled/$1 ${2:-$MAP} >/dev/null && chmod 0644 /var/www/scrambled/$1"
+}
 settle() { sleep 3; }   # opcache.revalidate_freq=2: let it see modified files
 cleanup() { docker rm -f "$B_NAME" >/dev/null 2>&1; docker compose down -v >/dev/null 2>&1; }
 
@@ -86,8 +109,15 @@ if ! docker image inspect "$WP_IMAGE" >/dev/null 2>&1; then
     echo "== building $WP_IMAGE from latest/php8.5/apache =="
     docker build -t "$WP_IMAGE" ../latest/php8.5/apache || { echo "build failed"; exit 1; }
 fi
-echo "== image=$WP_IMAGE scramble=$SCRAMBLE_ON_START open_tag=${SCRAMBLE_OPEN_TAG:-off} seed=${SCRAMBLE_SEED:-<random per container>} selftest=$SELFTEST =="
+# unset: the image's default (docker compose passes the value through, and an
+# empty value would turn the layer off)
+img_env() { docker image inspect "$WP_IMAGE" -f '{{range .Config.Env}}{{println .}}{{end}}' | sed -n "s/^$1=//p"; }
+[ -n "${SCRAMBLE_OPEN_TAG+set}" ] || SCRAMBLE_OPEN_TAG="$(img_env SCRAMBLE_OPEN_TAG)"
+[ -n "${SCRAMBLE_GRAMMAR+set}" ] || SCRAMBLE_GRAMMAR="$(img_env SCRAMBLE_GRAMMAR)"
+export SCRAMBLE_OPEN_TAG SCRAMBLE_GRAMMAR
+echo "== image=$WP_IMAGE scramble=$SCRAMBLE_ON_START open_tag=${SCRAMBLE_OPEN_TAG:-off} grammar=${SCRAMBLE_GRAMMAR:-off} seed=${SCRAMBLE_SEED:-<random per container>} selftest=$SELFTEST =="
 cleanup
+T_UP=$(date +%s)
 docker compose up -d || { echo "compose up failed"; wp_logs | tail -40; exit 1; }
 
 wait_ready() { # base-url label [container]
@@ -101,7 +131,7 @@ wait_ready() { # base-url label [container]
     return 1
 }
 echo "== wait for apache (dialect build + transform) =="
-if wait_ready "$BASE" A "${COMPOSE_PROJECT_NAME}-wordpress-1"; then pass "container A up"; else
+if wait_ready "$BASE" A "${COMPOSE_PROJECT_NAME}-wordpress-1"; then T_READY=$(( $(date +%s) - T_UP )); pass "container A up (${T_READY}s from compose up)"; else
     fail "container A never became ready"; wp_logs | tail -60; cleanup; exit 1
 fi
 
@@ -226,9 +256,10 @@ fatals=$(wp_logs | grep -icE "PHP (Fatal|Parse) error" || true)
 [ "$fatals" = "0" ] && pass "no PHP fatal/parse errors in logs" || { fail "$fatals PHP fatal/parse errors in logs"; wp_logs | grep -iE "PHP (Fatal|Parse) error" | head -8; }
 
 echo "== image defaults: a plain docker run must be protected =="
-defs=$(docker run --rm --entrypoint sh "$WP_IMAGE" -c 'echo "$SCRAMBLE_ON_START/$SCRAMBLE_DIALECT"' 2>/dev/null || true)
-[ "$defs" = "true/per-container" ] && pass "image defaults: SCRAMBLE_ON_START=true, SCRAMBLE_DIALECT=per-container" \
-    || fail "image defaults are '$defs' (a plain docker run would not get a per-container scrambled dialect)"
+defs=$(docker run --rm --entrypoint sh "$WP_IMAGE" -c 'echo "$SCRAMBLE_ON_START/$SCRAMBLE_DIALECT/$SCRAMBLE_FACTORS/$SCRAMBLE_OPEN_TAG/$SCRAMBLE_GRAMMAR"' 2>/dev/null || true)
+[ "$defs" = "true/per-container/all/true/true" ] \
+    && pass "image defaults: every layer on (SCRAMBLE_ON_START=true, SCRAMBLE_DIALECT=per-container, SCRAMBLE_FACTORS=all, SCRAMBLE_OPEN_TAG=true, SCRAMBLE_GRAMMAR=true)" \
+    || fail "image defaults are '$defs' (want true/per-container/all/true/true: a plain docker run must get every scrambling layer)"
 
 SERVED="$(served_root)"
 A_NAME="${COMPOSE_PROJECT_NAME}-wordpress-1"
@@ -256,6 +287,62 @@ if ! is_off "$SCRAMBLE_ON_START"; then
     [ "$own" = www-data ] && pass "uploads directory is writable by WordPress (owner www-data)" || fail "uploads owned by '$own'"
     sec=$(wp_exec "su www-data -s /bin/sh -c 'cat $MAP' 2>&1 >/dev/null && echo READABLE || echo denied")
     [ "$sec" != READABLE ] && pass "www-data cannot read the dialect token map" || fail "www-data can read $MAP"
+
+    echo "== LAYERS: each scrambling layer in effect in this container =="
+    lay=$(wp_exec "php.vanilla -r '
+        \$m = json_decode(file_get_contents(\$argv[1]), true);
+        \$d = fn (\$k) => isset(\$m[\$k]) && \$m[\$k] !== \$k ? 1 : 0;
+        echo \"keywords=\", \$d(\"function\") & \$d(\"if\") & \$d(\"echo\") & \$d(\"return\"),
+             \" operators=\", \$d(\"+\") & \$d(\"=>\") & \$d(\"===\"),
+             \" symbols=\", \$d(\";\") & \$d(\"{\") & \$d(\"(\"),
+             \" syntax=\", \$d(\"?>\"),
+             \" open_tag=\", \$d(\"<?php\") & \$d(\"<?=\"),
+             \" grammar=\", count(array_filter(array_keys(\$m), fn (\$k) => str_starts_with(\$k, \"@grammar.\")));
+    ' $MAP")
+    lg=$(wp_logs)
+    echo "      token map: $lay"
+    [[ "$lay" == "keywords=1 operators=1 symbols=1 syntax=1 "* ]] && grep -q 'per-container dialect built in' <<<"$lg" \
+        && pass "lexical layer: keywords, operators, symbols and syntax respelled in this container's own dialect" \
+        || fail "lexical layer incomplete: $lay"
+    if is_off "${SCRAMBLE_OPEN_TAG:-false}"; then
+        [[ "$lay" == *"open_tag=0"* ]] && ! grep -q 'open tags: secret' <<<"$lg" \
+            && pass "open-tag layer off as asked (SCRAMBLE_OPEN_TAG=$SCRAMBLE_OPEN_TAG)" || fail "open-tag layer on despite SCRAMBLE_OPEN_TAG=$SCRAMBLE_OPEN_TAG"
+    else
+        [[ "$lay" == *"open_tag=1"* ]] && grep -q 'open tags: secret' <<<"$lg" \
+            && pass "open-tag layer: secret <?php and <?= in the map, logged" || fail "open-tag layer not in effect ($lay)"
+    fi
+    ng="${lay##*grammar=}"
+    if is_off "${SCRAMBLE_GRAMMAR:-false}"; then
+        [ "$ng" = 0 ] && ! grep -q 'grammar: scrambled' <<<"$lg" \
+            && pass "grammar layer off as asked (SCRAMBLE_GRAMMAR=$SCRAMBLE_GRAMMAR)" || fail "grammar layer on despite SCRAMBLE_GRAMMAR=$SCRAMBLE_GRAMMAR"
+    else
+        if [ "${ng:-0}" -gt 0 ] && grep -q "grammar: scrambled ($ng constructs" <<<"$lg" \
+                && wp_exec 'grep -q "/\*@line [0-9]*\*/" /var/www/scrambled/wp-includes/load.php'; then
+            pass "grammar layer: $ng constructs in this dialect's own order (map, log, line directives in served files)"
+        else fail "grammar layer not in effect (map: $ng constructs)"; fi
+    fi
+    printf '%s' '<?php echo "display_errors=", var_export(ini_get("display_errors"), true), " log_errors=", ini_get("log_errors"), " error_log=", ini_get("error_log");' | dialect_page ee-ini.php
+    ini=$(curl -s "$BASE/ee-ini.php"); wp_exec 'rm -f /var/www/scrambled/ee-ini.php'
+    ini_ok() { case "$1" in "display_errors='' log_errors=1 error_log=/dev/stderr"|"display_errors='0' log_errors=1 error_log=/dev/stderr") return 0;; esac; return 1; }
+    ini_ok "$ini" \
+        && pass "display_errors off, errors logged (scrambled Apache module: $ini): parse errors never show the dialect to visitors" \
+        || fail "error display not off: '$ini'"
+
+    echo "== CONFIG EXTRA: WORDPRESS_CONFIG_EXTRA translated into the dialect =="
+    printf '%s' '<?php require __DIR__ . "/wp-load.php"; echo "extra=", json_encode(defined("EE_CONFIG_EXTRA") ? EE_CONFIG_EXTRA : null), " revisions=", WP_POST_REVISIONS;' | dialect_page ee-extra.php
+    r=$(curl -s "$BASE/ee-extra.php"); wp_exec 'rm -f /var/www/scrambled/ee-extra.php'
+    if grep -q 'WORDPRESS_CONFIG_EXTRA translated into the dialect' <<<"$lg" && [ "$r" = 'extra={"ok":true} revisions=3' ]; then
+        pass "WORDPRESS_CONFIG_EXTRA (an if + defines) translated and in effect ($r)"
+    else fail "WORDPRESS_CONFIG_EXTRA not in effect: '$(head -c 200 <<<"$r")'"; fi
+
+    echo "== TIMING =="
+    t_dialect=$(grep -oE 'per-container dialect built in [0-9.]+s' <<<"$lg" | tail -1 | grep -oE '[0-9.]+s$')
+    t_xform=$(wp_exec 'rm -rf /tmp/ee-tt && cp -a /var/www/html /tmp/ee-tt && rm -rf /tmp/ee-tt/wp-content/uploads
+        s=$(date +%s%N); n=$(php.vanilla /usr/local/bin/ee-transform.php --dir /tmp/ee-tt '"$MAP"' php 2>&1 | grep -oE "Transformed [0-9]+" | grep -oE "[0-9]+")
+        e=$(date +%s%N); rm -rf /tmp/ee-tt; echo "$(( (e - s) / 1000000 ))ms ($n files)"')
+    timing="TIMING ($(uname -m), $(nproc) CPUs, open_tag=${SCRAMBLE_OPEN_TAG:-off} grammar=${SCRAMBLE_GRAMMAR:-off}): dialect build ${t_dialect:-?}, WordPress transform $t_xform, compose up to HTTP ready ${T_READY:-?}s"
+    echo "      $timing"
+    [ -n "${GITHUB_STEP_SUMMARY:-}" ] && echo "* $timing" >> "$GITHUB_STEP_SUMMARY"
 
     echo "== EXTENSIONS under the scrambled interpreter =="
     EXTS="gd mysqli zip intl exif imagick bcmath Zend OPcache"
@@ -291,12 +378,6 @@ if ! is_off "$SCRAMBLE_ON_START"; then
         if [[ "$tag" == '<?'?* ]] && [ "${head:0:${#tag}}" = "$tag" ] && ! grep -q '<?php' <<<"$head"; then
             pass "the dialect has a secret open tag; served files start with it ($tag...), not <?php"
         else fail "no secret open tag (map: '$tag', load.php starts: '$(head -c 20 <<<"$head")')"; fi
-        # WORDPRESS_CONFIG_EXTRA went through translate_snippet: its code runs
-        wp_exec "printf '%s' '<?php require __DIR__ . \"/wp-load.php\"; echo \"extra=\", json_encode(defined(\"EE_CONFIG_EXTRA\") ? EE_CONFIG_EXTRA : null), \" revisions=\", WP_POST_REVISIONS;' > /tmp/x.php && php.vanilla /usr/local/bin/ee-transform.php /tmp/x.php /var/www/scrambled/ee-extra.php $MAP >/dev/null"
-        r=$(curl -s "$BASE/ee-extra.php"); wp_exec 'rm -f /var/www/scrambled/ee-extra.php'
-        if grep -q 'WORDPRESS_CONFIG_EXTRA translated into the dialect' <<<"$(wp_logs)" && [ "$r" = 'extra={"ok":true} revisions=3' ]; then
-            pass "WORDPRESS_CONFIG_EXTRA translated past the secret open tag and in effect ($r)"
-        else fail "WORDPRESS_CONFIG_EXTRA not in effect: '$(head -c 200 <<<"$r")'"; fi
         lg=$(wp_logs); nt=0
         # (uploads is reached through the EE_APP_EXCLUDE link: PHP reports the
         # resolved /var/www/html path)
@@ -309,6 +390,34 @@ if ! is_off "$SCRAMBLE_ON_START"; then
         echo "      $(grep -m1 'vanilla PHP open tag' <<<"$lg")"
     fi
 
+    if ! is_off "${SCRAMBLE_GRAMMAR:-false}"; then
+        echo "== GRAMMAR: dialect spelling in vanilla statement order is rejected =="
+        # the dialect's spelling (and secret open tag) without its grammar
+        wp_exec "php.vanilla -r '\$m = json_decode(file_get_contents(\$argv[1]), true);
+            foreach (array_keys(\$m) as \$k) { if (str_starts_with(\$k, \"@grammar.\")) unset(\$m[\$k]); }
+            file_put_contents(\"/tmp/ee-lex.json\", json_encode(\$m));' $MAP"
+        GPROBE='<?php
+function ee_probe_g($n) { if ($n > 1) { return "INJ" . "ECTED-grammar"; } return "none"; }
+$i = 0;
+while ($i < 1) { $i++; }
+echo ee_probe_g(2);'
+        printf '%s\n' "$GPROBE" | dialect_page ee-probe-grammar.php /tmp/ee-lex.json
+        printf '%s\n' "$GPROBE" | dialect_page ee-probe-grammar-ok.php
+        settle
+        r=$(curl -s -w ' HTTP %{http_code}' "$BASE/ee-probe-grammar.php")
+        ok=$(curl -s "$BASE/ee-probe-grammar-ok.php")
+        lg=$(wp_logs)
+        echo "      probe (spelling only): $(wp_exec 'head -c 90 /var/www/scrambled/ee-probe-grammar.php' | tr '\n' ' ')"
+        if ! grep -q "$MARKER" <<<"$r" && ! grep -qiE 'syntax error|parse error|expecting' <<<"$r" \
+                && grep -qE 'PHP Parse error: +syntax error, unexpected .* in /var/www/scrambled/ee-probe-grammar\.php on line [0-9]+' <<<"$lg"; then
+            pass "vanilla-order probe in the dialect's spelling rejected: parse error logged, nothing shown to the visitor [$(tail -c 9 <<<"$r")]"
+        else fail "vanilla-order probe not rejected cleanly: body '$(head -c 160 <<<"$r")'"; fi
+        echo "      log: $(grep -m1 -oE 'PHP Parse error: +syntax error, unexpected .* in /var/www/scrambled/ee-probe-grammar\.php on line [0-9]+' <<<"$lg")"
+        [ "$ok" = "INJECTED-grammar" ] && pass "control: the same probe transformed with the grammar runs ($ok)" \
+            || fail "control: grammar-transformed probe did not run: '$(head -c 160 <<<"$ok")'"
+        wp_exec 'rm -f /var/www/scrambled/ee-probe-grammar.php /var/www/scrambled/ee-probe-grammar-ok.php /tmp/ee-lex.json'
+    fi
+
     echo "== SUCCESS suite again after probes are removed =="
     success_suite quiet; rc=$?
     [ "$rc" -eq 0 ] && pass "site healthy after removing probes" || fail "site broken after removing probes ($rc checks)"
@@ -316,7 +425,7 @@ if ! is_off "$SCRAMBLE_ON_START"; then
     echo "== PER-CONTAINER: a second container from the same image =="
     docker run -d --name "$B_NAME" --network "${COMPOSE_PROJECT_NAME}_wpnet" -p "$B_PORT:80" \
         -e WORDPRESS_DB_HOST=db -e WORDPRESS_DB_USER=wordpress -e WORDPRESS_DB_PASSWORD=wordpress \
-        -e WORDPRESS_DB_NAME=wordpress -e SCRAMBLE_SEED="$SCRAMBLE_SEED" -e SCRAMBLE_OPEN_TAG="$SCRAMBLE_OPEN_TAG" \
+        -e WORDPRESS_DB_NAME=wordpress -e SCRAMBLE_SEED="$SCRAMBLE_SEED" -e SCRAMBLE_OPEN_TAG="$SCRAMBLE_OPEN_TAG" -e SCRAMBLE_GRAMMAR="$SCRAMBLE_GRAMMAR" \
         -e EE_APP_EXCLUDE=wp-content/cache "$WP_IMAGE" >/dev/null
     if wait_ready "http://localhost:$B_PORT" B "$B_NAME"; then
         lk=$(docker exec "$B_NAME" sh -c 'readlink /var/www/scrambled/wp-content/uploads; readlink /var/www/scrambled/wp-content/cache' | tr '\n' ' ')
@@ -370,6 +479,16 @@ if ! is_off "$SCRAMBLE_ON_START"; then
 add_action( 'wp_footer', function () { echo '<!-- EE-PLUGIN-' . ( 6 * 7 ) . ' -->'; } );
 PHP
 chown -R www-data:www-data /var/www/html/wp-content/plugins/ee-test-plugin"
+    # headers on the open tag's line (WordPress reads them with a regex)
+    wp_exec "mkdir -p /var/www/html/wp-content/plugins/ee-oneline /var/www/html/wp-content/themes/ee-classic
+cat > /var/www/html/wp-content/plugins/ee-oneline/ee-oneline.php <<'PHP'
+<?php /* Plugin Name: EE One Line */ add_action( 'wp_footer', function () { echo '<!-- EE-ONELINE-' . ( 6 * 7 ) . ' -->'; } );
+PHP
+printf '/*\nTheme Name: EE Classic\n*/\n' > /var/www/html/wp-content/themes/ee-classic/style.css
+printf '%s\n' '<?php echo \"ee-classic\";' > /var/www/html/wp-content/themes/ee-classic/index.php
+printf '%s\n' '<?php /* Template Name: EE Wide */ ?>' '<p>wide</p>' > /var/www/html/wp-content/themes/ee-classic/tpl-wide.php
+printf '%s\n' '<?php // Template Name: EE Line Comment ?>' '<p>line</p>' > /var/www/html/wp-content/themes/ee-classic/tpl-line.php
+chown -R www-data:www-data /var/www/html/wp-content/plugins/ee-oneline /var/www/html/wp-content/themes/ee-classic"
     # an upload (persists) and a web shell in uploads (must stay vanilla)
     wp_exec "echo ee-upload-persisted > /var/www/scrambled/wp-content/uploads/ee-upload.txt
              echo '<?php echo \"INJ\" . \"ECTED-upload-restart\";' > /var/www/scrambled/wp-content/uploads/ee-shell.php"
@@ -382,6 +501,18 @@ chown -R www-data:www-data /var/www/html/wp-content/plugins/ee-test-plugin"
         if activate_plugin "$BASE" ee-test-plugin/ee-test-plugin.php && grep -q 'EE-PLUGIN-42' <<<"$(curl -s "$BASE/")"; then
             pass "plugin added to the volume: transformed at start, activates from wp-admin, runs (EE-PLUGIN-42)"
         else fail "plugin added to the volume does not activate/run"; fi
+        printf '%s' '<?php require __DIR__ . "/wp-load.php"; require_once ABSPATH . "wp-admin/includes/plugin.php";
+$p = get_plugins(); $t = array_filter(wp_get_theme("ee-classic")->get_page_templates(), fn ($f) => str_starts_with($f, "tpl-"), ARRAY_FILTER_USE_KEY); ksort($t);
+echo "plugin=", $p["ee-oneline/ee-oneline.php"]["Name"] ?? "-", " templates=", json_encode($t);' | dialect_page ee-headers.php
+        r=$(curl -s "$BASE/ee-headers.php"); wp_exec 'rm -f /var/www/scrambled/ee-headers.php'
+        first=$(wp_exec 'head -1 /var/www/scrambled/wp-content/plugins/ee-oneline/ee-oneline.php')
+        echo "      served ee-oneline.php line 1: $first"
+        if [ "$r" = 'plugin=EE One Line templates={"tpl-line.php":"EE Line Comment","tpl-wide.php":"EE Wide"}' ]; then
+            pass "headers on the open tag's line found: get_plugins() lists 'EE One Line', get_page_templates() lists both one-line templates"
+        else fail "one-line headers not found: '$(head -c 200 <<<"$r")'"; fi
+        if activate_plugin "$BASE" ee-oneline/ee-oneline.php && grep -q 'EE-ONELINE-42' <<<"$(curl -s "$BASE/")"; then
+            pass "the one-line-header plugin activates from wp-admin and runs (EE-ONELINE-42)"
+        else fail "the one-line-header plugin does not activate/run"; fi
         [ "$(curl -s "$BASE/wp-content/uploads/ee-upload.txt")" = ee-upload-persisted ] && pass "uploads persisted across restart" || fail "upload lost across restart"
         r=$(curl -s -w ' HTTP %{http_code}' "$BASE/wp-content/uploads/ee-shell.php")
         if ! grep -q "$MARKER" <<<"$r" && wp_exec 'grep -q "^<?php echo \"INJ\"" /var/www/scrambled/wp-content/uploads/ee-shell.php'; then

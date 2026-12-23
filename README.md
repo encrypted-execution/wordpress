@@ -29,6 +29,40 @@ this repository shows it holding up on a large real application. The same idea
 extends to ISAs, ABIs and kernels, and, as future work, to per-site JavaScript
 dialects in a browser for closed-loop systems.
 
+## Defaults: everything on
+
+This image turns on **every** scrambling layer the PHP image offers, so it
+shows the full defense in a real application:
+
+| Layer | Variable (default) | What it does | Opt out |
+|---|---|---|---|
+| Lexical dialect | `SCRAMBLE_FACTORS=all` | keywords, operators, symbols and the close tag are respelled | a subset, e.g. `keywords,operators` |
+| Per-container dialect | `SCRAMBLE_DIALECT=per-container` | a fresh dialect for each container, at its first start | `baked` (the image's own, shared) |
+| Secret open tags | `SCRAMBLE_OPEN_TAG=true` | a vanilla `<?php` / `<?=` file is trapped at its open tag and logged | `false` |
+| Scrambled grammar | `SCRAMBLE_GRAMMAR=true` | the dialect has its own statement order: vanilla-order code does not parse even in the dialect's spelling ([how](https://github.com/encrypted-execution/php/blob/main/engine/docs/grammar-scrambling.md)) | `false` |
+
+A layer is fixed when a container first builds its dialect. To change one,
+recreate the container: a restart keeps the dialect, and a container whose
+dialect lacks a layer you then ask for refuses to start. The log shows what is
+active:
+
+```
+[encrypted-execution] per-container dialect built in 5.3s
+[encrypted-execution] open tags: secret (this dialect's own <?php / <?=)
+[encrypted-execution] grammar: scrambled (15 constructs in this dialect's own order)
+```
+
+Cost on CI runners (GitHub `ubuntu-latest` amd64 and `ubuntu-24.04-arm`, 4
+CPUs, measured by `tests/test.sh`, `TIMING` line):
+
+TIMING_TABLE
+
+WordPress keeps `display_errors = Off` and `log_errors = On` (upstream's
+`error-logging.ini`; CI checks it under the scrambled Apache module). A parse
+error therefore goes to the container log, where it is a detection signal, and
+is never shown to a visitor: an error message would reveal part of the dialect
+(see [error messages](https://github.com/encrypted-execution/php/blob/main/engine/docs/grammar-scrambling.md#81-error-messages)).
+
 ## Quick start
 
 ```bash
@@ -45,12 +79,14 @@ docker run -d --name ee-wp --network ee-wp -p 8080:80 \
 
 # first start: builds this container's dialect (~5-15 s) and transforms WordPress
 until curl -fs -o /dev/null http://localhost:8080/wp-admin/install.php; do sleep 2; done
-docker logs ee-wp 2>&1 | grep -E 'built in|fingerprint|app: Transformed'
+docker logs ee-wp 2>&1 | grep -E 'built in|fingerprint|open tags|grammar|app: Transformed'
 ```
 
 ```
-[encrypted-execution] per-container dialect built in 5.0s
-[encrypted-execution] dialect fingerprint: 3e89e7e8cf0f6dde
+[encrypted-execution] per-container dialect built in 5.3s
+[encrypted-execution] dialect fingerprint: 6cf732c0956191b2
+[encrypted-execution] open tags: secret (this dialect's own <?php / <?=)
+[encrypted-execution] grammar: scrambled (15 constructs in this dialect's own order)
 [encrypted-execution]   app: Transformed 1686 PHP file(s), 0 failure(s)
 ```
 
@@ -210,7 +246,9 @@ shows which dialect a container runs).
 | `SCRAMBLE_ON_START` | `true` | `false` serves vanilla PHP with **no protection** (debugging / comparison only; logs a loud warning). |
 | `EE_APP_EXCLUDE` | `wp-content/uploads` | Paths under `/var/www/html` (`:`-separated) served from the volume as-is: not copied, not transformed, so PHP in them does not run. Use it for data directories (e.g. a cache that writes no PHP). Your entries are **added** to `wp-content/uploads`; uploads cannot be dropped from the list. |
 | `EE_WORDPRESS_ALLOW_FILE_MODS` | `false` | `true` re-enables installing/updating code from wp-admin (see below). |
-| `SCRAMBLE_OPEN_TAG` | `false` | Opt-in (base image feature): the dialect also gets secret open tags, so a vanilla `<?php`/`<?=` file is trapped at its open tag and logged (`encrypted-execution: vanilla PHP open tag ... rejected`). `WORDPRESS_CONFIG_EXTRA` keeps working. **Caveat:** WordPress reads plugin and page-template headers with a regex that expects a literal `<?php`, so a header on the **same line** as the open tag (`<?php /* Template Name: Wide */ ?>`, `<?php // Plugin Name: X`) is no longer found and that template/plugin disappears from wp-admin. Put such headers on their own line (the usual docblock) before turning this on. See [the base image](https://github.com/encrypted-execution/php#secret-open-tags-opt-in-scramble_open_tag). |
+| `SCRAMBLE_FACTORS` | `all` | Lexical factors of the dialect (`keywords,operators,symbols,syntax` or `all`). |
+| `SCRAMBLE_OPEN_TAG` | `true` | Secret open tags: a vanilla `<?php`/`<?=` file is trapped at its open tag and logged (`encrypted-execution: vanilla PHP open tag ... rejected`). `WORDPRESS_CONFIG_EXTRA` keeps working, and plugin, theme and page-template headers written on the open tag's line (`<?php /* Template Name: Wide */ ?>`) are still found (the transformer moves the comment to its own line and keeps every line number). `false` to opt out. See [the base image](https://github.com/encrypted-execution/php#secret-open-tags-opt-in-scramble_open_tag). |
+| `SCRAMBLE_GRAMMAR` | `true` | Scrambled grammar: the dialect has its own statement structure (`if`, loops, `try`, functions, classes, closures), so code in vanilla statement order does not parse even when it is spelled in the dialect. `false` to opt out. See [grammar scrambling](https://github.com/encrypted-execution/php/blob/main/engine/docs/grammar-scrambling.md). |
 
 ### Plugins and themes
 
@@ -243,8 +281,14 @@ HTTP status:
 * **Success:** the installer, front page, a post, REST and the logged-in admin
   dashboard render the expected content, with `WORDPRESS_CONFIG_EXTRA` set; no
   PHP fatal/parse errors in bodies or logs.
-* **Invariants:** a plain `docker run` is protected (`SCRAMBLE_ON_START=true`,
-  `SCRAMBLE_DIALECT=per-container`); Apache and the CLI run the scrambled
+* **Defaults: everything on.** The image's defaults are every layer
+  (`SCRAMBLE_FACTORS=all`, `SCRAMBLE_DIALECT=per-container`,
+  `SCRAMBLE_OPEN_TAG=true`, `SCRAMBLE_GRAMMAR=true`), and each layer is proven
+  active in the running container from its token map and log: keywords,
+  operators, symbols and syntax respelled; secret `<?php`/`<?=`; the grammar's
+  constructs and the line directives in served files. `display_errors` is off
+  under the scrambled Apache module.
+* **Invariants:** a plain `docker run` is protected; Apache and the CLI run the scrambled
   builds; Apache serves the transformed copy; >1000 files transformed with 0
   failures; uploads are the persistent, untransformed volume directory (also
   when `EE_APP_EXCLUDE` is set by the user), owned by `www-data`; `www-data`
@@ -252,8 +296,13 @@ HTTP status:
 * **Extensions:** gd, mysqli, zip, intl, exif, imagick, bcmath and opcache are
   loaded by the scrambled CLI and the scrambled Apache module.
 * **Plugins:** Hello Dolly activates from wp-admin and runs; a plugin added to
-  the volume is transformed on restart, activates and runs; wp-admin code
-  installs are refused.
+  the volume is transformed on restart, activates and runs; a plugin and two
+  page templates with their header on the open tag's line
+  (`<?php /* Plugin Name: ... */`, `<?php // Template Name: ... ?>`) are listed
+  by `get_plugins()` / `get_page_templates()` and the plugin runs; wp-admin
+  code installs are refused.
+* **`WORDPRESS_CONFIG_EXTRA`** (an `if` and `define`s; the grammar reorders the
+  `if`) is translated into the dialect and in effect.
 * **Injection (negative):** vanilla PHP planted in the served docroot,
   `uploads/`, `mu-plugins/` and appended to the active theme's `functions.php`
   does not execute (`INJECTED` never appears).
@@ -261,11 +310,16 @@ HTTP status:
   transformed for container A runs in A (control) and is rejected by B with a
   parse error, and vice versa. `docker restart` keeps the dialect; uploads
   persist; a web shell in uploads is still rejected after the restart.
-* **Secret open tags:** the suite runs again with `SCRAMBLE_OPEN_TAG=true`:
-  everything above, plus served files start with the dialect's secret tag,
-  `WORDPRESS_CONFIG_EXTRA` is in effect, and the planted vanilla probes are
-  trapped at their open tag with an `encrypted-execution: vanilla PHP open
-  tag` line in the log (control: unscrambled, every probe executes).
+* **Secret open tags:** served files start with the dialect's secret tag, and
+  the planted vanilla probes are trapped at their open tag with an
+  `encrypted-execution: vanilla PHP open tag` line in the log.
+* **Scrambled grammar:** a probe in the dialect's spelling and secret tag but
+  in vanilla statement order, dropped into the docroot, does not run. Its
+  parse error is in the log, and nothing is in the response. The same probe
+  transformed with the grammar runs (control).
+* **Opt-outs:** the full suite runs again with `SCRAMBLE_GRAMMAR=false`, and
+  with `SCRAMBLE_OPEN_TAG=false SCRAMBLE_GRAMMAR=false`. Each run checks that
+  the layer really is off, and records the timing.
 * **The tests can fail:** the unscrambled control run must show `INJECTED` for
   every probe, and serving untransformed sources must fail the success suite
   (`SELFTEST=1`).
@@ -285,7 +339,9 @@ Run the suite locally:
 
 ```bash
 docker build -t ee-wordpress:test latest/php8.5/apache
-SELFTEST=1 tests/test.sh                       # => RESULT: 35 passed, 0 failed
+SELFTEST=1 tests/test.sh                       # every layer => RESULT: 46 passed, 0 failed
+SCRAMBLE_GRAMMAR=false tests/test.sh           # opt-out => RESULT: 43 passed, 0 failed
+SCRAMBLE_GRAMMAR=false SCRAMBLE_OPEN_TAG=false tests/test.sh   # lexical only => RESULT: 41 passed, 0 failed
 SCRAMBLE_ON_START=false tests/test.sh          # control => RESULT: 10 passed, 0 failed
 ```
 
@@ -302,7 +358,8 @@ produces or reads PHP source at runtime sees the difference:
 * **Code that tokenizes or reads PHP source** (`token_get_all()`,
   `highlight_file()`, regexes over a file's own source) sees the dialect.
 * Every start copies and transforms `/var/www/html` except uploads (seconds
-  for WordPress plus typical plugins).
+  for WordPress plus typical plugins; the grammar about doubles the transform
+  time, see [Defaults](#defaults-everything-on)).
 * **Arbitrary file read + public source:** the token map and the scrambled
   binaries are root-only, but `www-data` must read the served (transformed)
   code to run it. An attacker who can read arbitrary files as `www-data`

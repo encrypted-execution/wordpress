@@ -21,6 +21,14 @@ variables, same `/var/www/html` volume, same port 80.
 This is a moving-target / code-diversity defense against code injection, not a
 confidentiality boundary (see [Limitations](#limitations)).
 
+The protection comes entirely from the PHP image underneath:
+[encrypted-execution/php](https://github.com/encrypted-execution/php#why-php-a-reference-implementation)
+is the reference implementation of the technique (lexical dialects,
+entry-point traps, per-container dialects, transformation of trusted code), and
+this repository shows it holding up on a large real application. The same idea
+extends to ISAs, ABIs and kernels, and, as future work, to per-site JavaScript
+dialects in a browser for closed-loop systems.
+
 ## Quick start
 
 ```bash

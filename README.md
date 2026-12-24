@@ -223,10 +223,14 @@ At start (`docker-ee-wordpress-entrypoint`):
    Swap the scrambled interpreter in and self-check that it rejects vanilla
    PHP. Deep-copy `/var/www/html` to `/var/www/scrambled`, transform every
    `.php` file, and point Apache at the copy. The paths in `EE_APP_EXCLUDE`
-   (here always `wp-content/uploads`) are not copied: the copy gets a symlink
+   (here `wp-content/uploads`, always, and `wp-content/cache`) are not copied: the copy gets a symlink
    to the volume instead, so media persist, start-up does not grow with the
    media library, and uploads are **never** transformed: a PHP file that lands
-   there stays vanilla and is rejected, also after a restart. Dialect
+   there stays vanilla and is rejected, also after a restart. The rest of the
+   copy is then made `root:root`, directories `0755`, files `0644`: Apache and
+   PHP (`www-data`) cannot create, change or delete served code; uploads and
+   `wp-content/cache` are the only writable places (`EE_SERVED_WRITABLE=true`
+   in the base image keeps the source's ownership instead). Dialect
    material (token map, scrambled binaries, build tree) is readable by root
    only.
 3. **WordPress specifics** (`ee-wordpress-post-transform`):
@@ -256,7 +260,7 @@ shows which dialect a container runs).
 | `SCRAMBLE_DIALECT` | `per-container` | `per-container`: fresh dialect at the container's first start, kept across `docker restart`. `baked`: the dialect built into the image (faster start, shared by every container of the image and recoverable by anyone who pulls it). |
 | `SCRAMBLE_SEED` | (random) | Derive the dialect from this seed: replicas behind a load balancer that set the same seed share a dialect. Keep it secret. |
 | `SCRAMBLE_ON_START` | `true` | `false` serves vanilla PHP with **no protection** (debugging / comparison only; logs a loud warning). |
-| `EE_APP_EXCLUDE` | `wp-content/uploads` | Paths under `/var/www/html` (`:`-separated) served from the volume as-is: not copied, not transformed, so PHP in them does not run. Use it for data directories (e.g. a cache that writes no PHP). Your entries are **added** to `wp-content/uploads`; uploads cannot be dropped from the list. |
+| `EE_APP_EXCLUDE` | `wp-content/uploads:wp-content/cache` | Paths under `/var/www/html` (`:`-separated) served from the volume as-is: not copied, not transformed, so PHP in them does not run. They are the only paths WordPress can write (the rest of the served copy is read-only to it). Use it for data directories (e.g. a cache that writes no PHP). Setting it replaces `wp-content/cache`, but your entries are always **added** to `wp-content/uploads`; uploads cannot be dropped from the list. |
 | `EE_WORDPRESS_ALLOW_FILE_MODS` | `false` | `true` re-enables installing/updating code from wp-admin (see below). |
 | `SCRAMBLE_FACTORS` | `all` | Lexical factors of the dialect (`keywords,operators,symbols,syntax` or `all`). |
 | `SCRAMBLE_OPEN_TAG` | `true` | Secret open tags: a vanilla `<?php`/`<?=` file is trapped at its open tag and logged (`encrypted-execution: vanilla PHP open tag ... rejected`). `WORDPRESS_CONFIG_EXTRA` keeps working, and plugin, theme and page-template headers written on the open tag's line (`<?php /* Template Name: Wide */ ?>`) are still found (the transformer moves the comment to its own line and keeps every line number). `false` to opt out. See [the base image](https://github.com/encrypted-execution/php#secret-open-tags-opt-in-scramble_open_tag). |
@@ -303,8 +307,11 @@ HTTP status:
 * **Invariants:** a plain `docker run` is protected; Apache and the CLI run the scrambled
   builds; Apache serves the transformed copy; >1000 files transformed with 0
   failures; uploads are the persistent, untransformed volume directory (also
-  when `EE_APP_EXCLUDE` is set by the user), owned by `www-data`; `www-data`
-  cannot read the token map.
+  when `EE_APP_EXCLUDE` is set by the user), owned by `www-data`;
+  `wp-content/cache` is excluded and writable by default; the rest of the
+  served tree is `root:root` with no writable or sticky bits, and `www-data`
+  cannot create, modify or delete code in the docroot, plugins, mu-plugins or
+  the theme; `www-data` cannot read the token map.
 * **Extensions:** gd, mysqli, zip, intl, exif, imagick, bcmath and opcache are
   loaded by the scrambled CLI and the scrambled Apache module.
 * **Plugins:** Hello Dolly activates from wp-admin and runs; a plugin added to

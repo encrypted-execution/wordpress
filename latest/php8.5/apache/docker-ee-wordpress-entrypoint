@@ -31,11 +31,16 @@ if [[ "${1-}" == apache2* ]]; then
     # 1. upstream WordPress setup, then exit (apache2-ee-installed is /bin/true;
     #    its "apache2" prefix selects upstream's Apache user/group handling)
     docker-ensure-installed.sh apache2-ee-installed
-    # uploads must exist before the base links it, owned like wp-content so
-    # WordPress (www-data) can write media (skipped on a read-only mount)
-    if [ ! -e "$UPLOADS" ] && [ -d wp-content ] && mkdir "$UPLOADS" 2>/dev/null; then
-        chown "$(stat -c '%u:%g' wp-content)" "$UPLOADS"
-    fi
+    # uploads (and wp-content/cache, when excluded) must exist before the base
+    # links them, owned like wp-content so WordPress (www-data) can write
+    # there: the rest of the served copy is read-only to it (skipped on a
+    # read-only mount)
+    for d in "$UPLOADS" wp-content/cache; do
+        case ":$EE_APP_EXCLUDE:" in *":$d:"*|*":$d/:"*|*":./$d:"*) ;; *) continue;; esac
+        if [ ! -e "$d" ] && [ -d wp-content ] && mkdir "$d" 2>/dev/null; then
+            chown "$(stat -c '%u:%g' wp-content)" "$d"
+        fi
+    done
     # 2-4. base image entrypoint -> post-transform step -> Apache
     exec docker-ee-entrypoint ee-wordpress-post-transform "$@"
 fi

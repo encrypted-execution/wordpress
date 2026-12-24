@@ -3,7 +3,9 @@
 # comment giving the reason ("on line N" is ignored when comparing). Anything else only in
 # the scrambled run fails the differential.
 #
-# The served tree (/var/www/scrambled) is regenerated at every start and is not writable by
-# www-data (code must not change at runtime; it would be vanilla PHP), so WordPress'
-# filesystem API cannot connect where the vanilla run (its tree chowned to www-data) can.
+# Expected for every deployment: the base image makes the served tree (/var/www/scrambled)
+# root:root, directories 0755, files 0644, so www-data cannot change served code (code
+# written at runtime would be vanilla PHP anyway, and the tree is rebuilt at every start).
+# WordPress' filesystem API therefore cannot connect where the vanilla run (its tree chowned
+# to www-data) can. Only the EE_APP_EXCLUDE links (uploads, wp-content/cache) are writable.
 PHP Notice:  connect(): Could not access filesystem. in ROOT/wp-includes/functions.php on line 6374

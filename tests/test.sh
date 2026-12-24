@@ -289,6 +289,25 @@ if ! is_off "$SCRAMBLE_ON_START"; then
     else fail "served uploads is not the EE_APP_EXCLUDE volume symlink ('$up')"; fi
     own=$(wp_exec 'stat -c %U /var/www/html/wp-content/uploads')
     [ "$own" = www-data ] && pass "uploads directory is writable by WordPress (owner www-data)" || fail "uploads owned by '$own'"
+    ck=$(wp_exec 'readlink /var/www/scrambled/wp-content/cache')
+    if [ "$ck" = /var/www/html/wp-content/cache ] \
+       && docker compose exec -T -u www-data wordpress sh -c 'echo c > /var/www/scrambled/wp-content/cache/ee-cache-probe.txt' </dev/null; then
+        pass "wp-content/cache excluded by default: a link to the volume, writable by WordPress"
+    else fail "wp-content/cache is not a writable EE_APP_EXCLUDE link ('$ck')"; fi
+    wp_exec 'rm -f /var/www/html/wp-content/cache/ee-cache-probe.txt'
+    # the base image makes the served copy root:root 0755/0644; www-data
+    # (Apache, PHP) can change nothing in it outside the excluded links
+    bad=$(wp_exec "find -P $SERVED ! -type l \( ! -user root -o ! -group root -o -perm /0022 -o -perm /1000 \) | head -3")
+    grep -q "served tree $SERVED: root:root" <<<"$(wp_logs)" && [ -z "$bad" ] \
+        && pass "served tree root:root, no group/world-writable or sticky entries" || fail "served tree not hardened: ${bad:-no log line}"
+    wrote=""
+    for c in "touch $SERVED/ee-ro.php" "echo x >> $SERVED/index.php" "rm -f $SERVED/wp-load.php" \
+             "touch $SERVED/wp-content/plugins/ee-ro.php" "touch $SERVED/wp-content/mu-plugins/ee-ro.php" \
+             "echo x >> $SERVED/wp-content/themes/twentytwentyfive/functions.php" "mkdir $SERVED/wp-content/ee-ro"; do
+        docker compose exec -T -u www-data wordpress sh -c "$c" </dev/null >/dev/null 2>&1 && wrote="$wrote [$c]"
+    done
+    [ -z "$wrote" ] && pass "www-data cannot create, modify or delete served code (docroot, plugins, mu-plugins, theme)" \
+        || fail "www-data could write the served tree:$wrote"
     sec=$(wp_exec "su www-data -s /bin/sh -c 'cat $MAP' 2>&1 >/dev/null && echo READABLE || echo denied")
     [ "$sec" != READABLE ] && pass "www-data cannot read the dialect token map" || fail "www-data can read $MAP"
 

@@ -210,10 +210,14 @@ COPY docker-ee-wordpress-entrypoint ee-wordpress-post-transform /usr/local/bin/
 # applies its Apache user/group logic and then exits instead of exec'ing Apache
 RUN ln -svfT /bin/true /usr/local/bin/apache2-ee-installed
 
-# Data directories served from the volume as-is (base-image feature).
+# Data directories served from the volume as-is (base-image feature). The
+# rest of the served copy is root:root and read-only to www-data (base image;
+# EE_SERVED_WRITABLE=true opts out), so these are the only places WordPress
+# can write: uploads (media) and wp-content/cache (page caches). Neither is
+# ever transformed, so PHP written there does not run.
 # wp-content/uploads is always excluded, even if you set EE_APP_EXCLUDE
 # yourself: your entries are added to it (docker-ee-wordpress-entrypoint).
-ENV EE_APP_EXCLUDE=wp-content/uploads
+ENV EE_APP_EXCLUDE=wp-content/uploads:wp-content/cache
 
 # Defaults: every scrambling layer of the base image is on, so this image shows
 # the full defense in a real application. Each one has an opt-out:

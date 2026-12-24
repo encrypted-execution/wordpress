@@ -55,7 +55,19 @@ active:
 Cost on CI runners (GitHub `ubuntu-latest` amd64 and `ubuntu-24.04-arm`, 4
 CPUs, measured by `tests/test.sh`, `TIMING` line):
 
-TIMING_TABLE
+| Layers | Runner | Dialect build | WordPress transform (1,686 files) | `compose up` to HTTP ready |
+|---|---|---|---|---|
+| lexical only (`SCRAMBLE_OPEN_TAG=false SCRAMBLE_GRAMMAR=false`) | amd64 | 9.7 s | 2.3 s | 20 s |
+| + secret open tag (`SCRAMBLE_GRAMMAR=false`) | amd64 | 9.8 s | 2.3 s | 20 s |
+| **everything on (default)** | amd64 | 10.6 s | 5.5 s | 31 s |
+| lexical only | arm64 | 6.5 s | 1.3 s | 16 s |
+| + secret open tag | arm64 | 6.6 s | 1.4 s | 16 s |
+| **everything on (default)** | arm64 | 6.9 s | 3.3 s | 27 s |
+
+The dialect build happens only at a container's first start (restarts reuse the
+dialect); the WordPress transform runs at every start.
+Request handling is unchanged, since the scrambled grammar compiles to the
+same opcodes.
 
 WordPress keeps `display_errors = Off` and `log_errors = On` (upstream's
 `error-logging.ini`; CI checks it under the scrambled Apache module). A parse

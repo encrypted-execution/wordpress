@@ -1,0 +1,9 @@
+# PHP log lines (normalized as in wp-plugins.sh: "PHP <level>:  <msg> in ROOT/<file> on line N")
+# that may appear in the SCRAMBLED run only, by design. One exact line per entry, after a
+# comment giving the reason ("on line N" is ignored when comparing). Anything else only in
+# the scrambled run fails the differential.
+#
+# The served tree (/var/www/scrambled) is regenerated at every start and is not writable by
+# www-data (code must not change at runtime; it would be vanilla PHP), so WordPress'
+# filesystem API cannot connect where the vanilla run (its tree chowned to www-data) can.
+PHP Notice:  connect(): Could not access filesystem. in ROOT/wp-includes/functions.php on line 6374

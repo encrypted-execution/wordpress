@@ -153,7 +153,15 @@ echo "== pages with PHP errors in body (scrambled run; same in vanilla if not li
 awk -F'\t' '$4!=""' "$S/pages.tsv"
 awk -F'\t' '$4 ~ /Parse|Fatal|critical/' "$S/pages.tsv" | grep -q . && { echo "FAIL: fatal/parse error in a scrambled page"; bad=1; }
 echo "== PHP log lines only in the scrambled run =="
-diff <(sed -E 's/^ *[0-9]+ //' "$V/errors.txt" | sort -u) <(sed -E 's/^ *[0-9]+ //' "$S/errors.txt" | sort -u) | grep '^>' && { echo "FAIL: new PHP log lines"; bad=1; }
+# (diff exits 1 when there ARE differences: `|| true`, or pipefail would hide them)
+new=$({ diff <(sed -E 's/^ *[0-9]+ //' "$V/errors.txt" | sort -u) <(sed -E 's/^ *[0-9]+ //' "$S/errors.txt" | sort -u) || true; } \
+      | sed -n 's/^> //p')
+allowed="$(grep -v '^#' "$(dirname "$0")/scrambled-only-log-lines.txt" | grep .)"
+[ -n "$new" ] && sed 's/^/> /' <<<"$new"
+# (compared without "on line N": core line numbers move between WordPress releases)
+unexp=$(sed -E 's/ on line [0-9]+$//' <<<"$new" | grep -vxF -f <(sed -E 's/ on line [0-9]+$//' <<<"$allowed") | grep . || true)
+if [ -n "$unexp" ]; then echo "FAIL: new PHP log lines (not in scrambled-only-log-lines.txt):"; sed 's/^/  /' <<<"$unexp"; bad=1
+elif [ -n "$new" ]; then echo "   (all listed in scrambled-only-log-lines.txt: by design)"; fi
 n=$(cat "$S/debug.log" "$S/container.log" | grep -cE 'PHP (Fatal|Parse) error' || true)
 echo "== scrambled PHP fatal/parse errors in logs: $n =="; [ "$n" = 0 ] || bad=1
 [ $bad = 0 ] && echo "RESULT: plugin differential clean" || echo "RESULT: plugin differential FAILED"

@@ -85,4 +85,5 @@ jobs:
             ${{ runner.temp }}/plugin-results/**/*.tsv
             ${{ runner.temp }}/plugin-results/**/*.txt
             ${{ runner.temp }}/plugin-results/**/debug.log
+            ${{ runner.temp }}/plugin-results/**/container.log
           if-no-files-found: ignore

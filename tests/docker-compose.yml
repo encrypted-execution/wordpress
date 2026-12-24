@@ -29,6 +29,8 @@ services:
       # these (unset there = the image's defaults); empty here would mean off
       SCRAMBLE_OPEN_TAG: ${SCRAMBLE_OPEN_TAG:-}
       SCRAMBLE_GRAMMAR: ${SCRAMBLE_GRAMMAR:-}
+      # tests only: draw the grammar from this seed (empty = from the dialect's own)
+      SCRAMBLE_GRAMMAR_SEED: ${SCRAMBLE_GRAMMAR_SEED:-}
       WORDPRESS_DB_HOST: db
       WORDPRESS_DB_USER: wordpress
       WORDPRESS_DB_PASSWORD: wordpress

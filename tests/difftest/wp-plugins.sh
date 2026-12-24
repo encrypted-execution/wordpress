@@ -33,6 +33,10 @@ run_mode() { # mode(true|false)
     docker cp "$WPDIR/." $P-wp:/var/www/html/
     docker start $P-wp >/dev/null
     for i in $(seq 300); do c=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/wp-admin/install.php"); [[ $c =~ ^(200|302)$ ]] && break; sleep 2; done
+    if ! [[ $c =~ ^(200|302)$ ]]; then
+        echo "== scramble=$mode: WordPress never became ready (install.php: $c; running: $(docker inspect -f '{{.State.Running}}' $P-wp 2>&1)) =="
+        docker logs $P-wp 2>&1 | tail -40
+    fi
     docker exec $P-wp chown -R www-data:www-data /var/www/html 2>/dev/null
     jar=$(mktemp)
     curl -s -c $jar -b $jar "$BASE/wp-admin/install.php?step=1" >/dev/null

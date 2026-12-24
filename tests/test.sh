@@ -29,7 +29,9 @@
 #   LAYERS       each layer is in effect in the running container, read from
 #                the token map and the log: lexical factors (keywords,
 #                operators, symbols, syntax respelled), the per-container
-#                build, secret open tags, scrambled grammar (or, when a run
+#                build, secret open tags, scrambled grammar (the served
+#                load.php is the grammar's transform, which differs from the
+#                spelling-only one for every grammar; or, when a run
 #                opts out, that the layer is really off); display_errors is
 #                off under the scrambled Apache module (errors are logged, not
 #                shown: a parse error would show the grammar); WordPress
@@ -69,7 +71,8 @@
 # Env: WP_IMAGE (ee-wordpress:test; built from latest/php8.5/apache if absent),
 # SCRAMBLE_ON_START (true), SCRAMBLE_SEED (empty = random per container),
 # SCRAMBLE_OPEN_TAG, SCRAMBLE_GRAMMAR (unset = the image default, true; set
-# them to false to test the opt-outs),
+# them to false to test the opt-outs), SCRAMBLE_GRAMMAR_SEED (container A's
+# grammar from this seed; tests/grammar-seeds.sh lists seeds of interest),
 # SELFTEST (0), WP_PORT (8080; B uses WP_PORT+1), COMPOSE_PROJECT_NAME (eewp).
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -115,6 +118,7 @@ img_env() { docker image inspect "$WP_IMAGE" -f '{{range .Config.Env}}{{println 
 [ -n "${SCRAMBLE_OPEN_TAG+set}" ] || SCRAMBLE_OPEN_TAG="$(img_env SCRAMBLE_OPEN_TAG)"
 [ -n "${SCRAMBLE_GRAMMAR+set}" ] || SCRAMBLE_GRAMMAR="$(img_env SCRAMBLE_GRAMMAR)"
 export SCRAMBLE_OPEN_TAG SCRAMBLE_GRAMMAR
+export SCRAMBLE_GRAMMAR_SEED="${SCRAMBLE_GRAMMAR_SEED:-}"
 echo "== image=$WP_IMAGE scramble=$SCRAMBLE_ON_START open_tag=${SCRAMBLE_OPEN_TAG:-off} grammar=${SCRAMBLE_GRAMMAR:-off} seed=${SCRAMBLE_SEED:-<random per container>} selftest=$SELFTEST =="
 cleanup
 T_UP=$(date +%s)
@@ -316,10 +320,14 @@ if ! is_off "$SCRAMBLE_ON_START"; then
         [ "$ng" = 0 ] && ! grep -q 'grammar: scrambled' <<<"$lg" \
             && pass "grammar layer off as asked (SCRAMBLE_GRAMMAR=$SCRAMBLE_GRAMMAR)" || fail "grammar layer on despite SCRAMBLE_GRAMMAR=$SCRAMBLE_GRAMMAR"
     else
-        if [ "${ng:-0}" -gt 0 ] && grep -q "grammar: scrambled ($ng constructs" <<<"$lg" \
-                && wp_exec 'grep -q "/\*@line [0-9]*\*/" /var/www/scrambled/wp-includes/load.php'; then
-            pass "grammar layer: $ng constructs in this dialect's own order (map, log, line directives in served files)"
-        else fail "grammar layer not in effect (map: $ng constructs)"; fi
+        # served load.php = its transform with the grammar, which differs from
+        # the spelling-only transform (tests/grammar-in-effect.php; holds for
+        # every grammar, see tests/grammar-seeds.sh)
+        gie=$(docker compose exec -T wordpress php.vanilla -- "$MAP" /var/www/html/wp-includes/load.php \
+              /var/www/scrambled/wp-includes/load.php < grammar-in-effect.php 2>&1)
+        if [ "${ng:-0}" -gt 0 ] && grep -q "grammar: scrambled ($ng constructs" <<<"$lg" && [[ "$gie" == in-effect* ]]; then
+            pass "grammar layer: $ng constructs in this dialect's own order (map, log; served load.php restructured by the grammar: $gie)"
+        else fail "grammar layer not in effect (map: $ng constructs; load.php: $gie)"; fi
     fi
     printf '%s' '<?php echo "display_errors=", var_export(ini_get("display_errors"), true), " log_errors=", ini_get("log_errors"), " error_log=", ini_get("error_log");' | dialect_page ee-ini.php
     ini=$(curl -s "$BASE/ee-ini.php"); wp_exec 'rm -f /var/www/scrambled/ee-ini.php'

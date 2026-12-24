@@ -11,6 +11,7 @@ name: pr-validation
 #     vanilla-order grammar probe, per-container cross-dialect rejection,
 #     restart, selftest, timing
 #   * WordPress core compile differential (lint + opcode dumps), defaults
+#   * the grammar-layer check over 40 grammar seeds (tests/grammar-seeds.sh)
 #   * the opt-outs: SCRAMBLE_GRAMMAR=false, then also SCRAMBLE_OPEN_TAG=false
 #   * tests/test.sh, unscrambled CONTROL: every injection probe must execute
 # Job names are the REQUIRED status checks on main; keep them stable.
@@ -66,6 +67,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/wpcore"
           docker run --rm -e CORPUS=/usr/src/wordpress -v "$PWD/tests/difftest:/difftest:ro" \
             -v "$RUNNER_TEMP/wpcore:/results" "$WP_IMAGE" /difftest/corpus-diff.sh 2>&1 | sed '/^  [0-9]*\/[0-9]*$/d'
+
+      # The grammar-layer check above must not depend on the grammar the
+      # container drew: the same check over 40 grammar seeds, with the
+      # grammar-off maps as the control.
+      - name: Grammar-layer check holds for every grammar (40 seeds, grammar-off control)
+        run: tests/grammar-seeds.sh "$WP_IMAGE" 40
 
       # The opt-outs stay tested: the full suite (LAYERS asserts the layer
       # really is off) without the grammar, then without the open tag as well

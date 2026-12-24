@@ -4,12 +4,15 @@ name: pr-validation
 # Per architecture, natively: build the image FROM the current
 # ghcr.io/encrypted-execution/php:8.5-apache (pinned by digest for the run),
 # then
-#   * tests/test.sh, scrambled (per-container dialect, SELFTEST=1): success,
-#     invariants, extensions, plugins, 4 injection probes, per-container
-#     cross-dialect rejection, restart, selftest
-#   * WordPress core compile differential (lint + opcode dumps)
+#   * tests/test.sh with the image defaults: EVERY scrambling layer on
+#     (all factors, per-container dialect, secret open tags, scrambled
+#     grammar; SELFTEST=1): success, invariants, each layer proven active,
+#     extensions, plugins (incl. one-line headers), injection probes, the
+#     vanilla-order grammar probe, per-container cross-dialect rejection,
+#     restart, selftest, timing
+#   * WordPress core compile differential (lint + opcode dumps), defaults
+#   * the opt-outs: SCRAMBLE_GRAMMAR=false, then also SCRAMBLE_OPEN_TAG=false
 #   * tests/test.sh, unscrambled CONTROL: every injection probe must execute
-#   * both again with SCRAMBLE_OPEN_TAG=true (opt-in secret open tags)
 # Job names are the REQUIRED status checks on main; keep them stable.
 on:
   # No path filter: this is a REQUIRED check on main, and a path-filtered
@@ -51,7 +54,7 @@ jobs:
             --build-arg PHP_BASE="$PHP_BASE@$digest" --build-arg PHP_BASE_DIGEST="$digest" \
             -t "$WP_IMAGE" latest/php8.5/apache
 
-      - name: Scrambled (per-container dialect, all factors) - full suite + selftest
+      - name: Scrambled, image defaults (every layer - all factors, per-container, open tag, grammar) - full suite + selftest
         env:
           SCRAMBLE_ON_START: 'true'
           SELFTEST: '1'
@@ -64,19 +67,20 @@ jobs:
           docker run --rm -e CORPUS=/usr/src/wordpress -v "$PWD/tests/difftest:/difftest:ro" \
             -v "$RUNNER_TEMP/wpcore:/results" "$WP_IMAGE" /difftest/corpus-diff.sh 2>&1 | sed '/^  [0-9]*\/[0-9]*$/d'
 
-      # Opt-in secret open tags of the base image (SCRAMBLE_OPEN_TAG): the full
-      # suite again, plus the OPEN TAG checks (WORDPRESS_CONFIG_EXTRA set by
-      # test.sh; planted vanilla probes trapped at the open tag and logged).
-      - name: Scrambled + SCRAMBLE_OPEN_TAG=true (secret open tags, WORDPRESS_CONFIG_EXTRA, trapped probes logged)
+      # The opt-outs stay tested: the full suite (LAYERS asserts the layer
+      # really is off) without the grammar, then without the open tag as well
+      # (the lexical layer alone).
+      - name: Opt-out SCRAMBLE_GRAMMAR=false (lexical + secret open tags)
         env:
           SCRAMBLE_ON_START: 'true'
-          SCRAMBLE_OPEN_TAG: 'true'
+          SCRAMBLE_GRAMMAR: 'false'
         run: tests/test.sh
 
-      - name: Unscrambled control with SCRAMBLE_OPEN_TAG=true - negative suite must detect injection
+      - name: Opt-out SCRAMBLE_OPEN_TAG=false SCRAMBLE_GRAMMAR=false (lexical only)
         env:
-          SCRAMBLE_ON_START: 'false'
-          SCRAMBLE_OPEN_TAG: 'true'
+          SCRAMBLE_ON_START: 'true'
+          SCRAMBLE_OPEN_TAG: 'false'
+          SCRAMBLE_GRAMMAR: 'false'
         run: tests/test.sh
 
       # Unscrambled control run: the NEGATIVE suite must see every payload

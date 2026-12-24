@@ -25,8 +25,10 @@ services:
       SCRAMBLE_ON_START: ${SCRAMBLE_ON_START:-true}
       # empty: a fresh random dialect for this container (the image default)
       SCRAMBLE_SEED: ${SCRAMBLE_SEED:-}
-      # opt-in secret open tags (base image); empty = the image default (off)
+      # secret open tags and scrambled grammar: tests/test.sh always sets
+      # these (unset there = the image's defaults); empty here would mean off
       SCRAMBLE_OPEN_TAG: ${SCRAMBLE_OPEN_TAG:-}
+      SCRAMBLE_GRAMMAR: ${SCRAMBLE_GRAMMAR:-}
       WORDPRESS_DB_HOST: db
       WORDPRESS_DB_USER: wordpress
       WORDPRESS_DB_PASSWORD: wordpress

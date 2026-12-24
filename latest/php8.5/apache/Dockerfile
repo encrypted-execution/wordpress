@@ -12,7 +12,8 @@
 #     below work exactly as upstream; the extensions are ABI compatible with
 #     the scrambled build (only the lexer differs).
 #   * the "encrypted-execution glue" section at the end (entrypoint chaining,
-#     EE_APP_EXCLUDE for uploads, runtime-code policy, base-image labels).
+#     EE_APP_EXCLUDE for uploads, every scrambling layer on by default,
+#     runtime-code policy, base-image labels).
 #
 # CI pins the base by digest: --build-arg PHP_BASE=ghcr.io/encrypted-execution/php:8.5-apache@sha256:...
 # and records it in the org.opencontainers.image.base.* labels, which the
@@ -213,6 +214,24 @@ RUN ln -svfT /bin/true /usr/local/bin/apache2-ee-installed
 # wp-content/uploads is always excluded, even if you set EE_APP_EXCLUDE
 # yourself: your entries are added to it (docker-ee-wordpress-entrypoint).
 ENV EE_APP_EXCLUDE=wp-content/uploads
+
+# Defaults: every scrambling layer of the base image is on, so this image shows
+# the full defense in a real application. Each one has an opt-out:
+#   SCRAMBLE_FACTORS=all           keywords, operators, symbols and syntax are
+#                                  respelled (a subset: e.g. keywords,operators)
+#   SCRAMBLE_DIALECT=per-container a fresh dialect per container (baked: the
+#                                  image's own, shared by every container)
+#   SCRAMBLE_OPEN_TAG=true         secret open tags: a vanilla <?php / <?= file
+#                                  is trapped and logged (false: plain <?php)
+#   SCRAMBLE_GRAMMAR=true          the dialect has its own statement structure:
+#                                  vanilla-order code does not parse even in
+#                                  the dialect's spelling (false: spelling only)
+# They take effect when a container first builds its dialect (a container
+# keeps its dialect across restarts).
+ENV SCRAMBLE_FACTORS=all \
+    SCRAMBLE_DIALECT=per-container \
+    SCRAMBLE_OPEN_TAG=true \
+    SCRAMBLE_GRAMMAR=true
 
 ARG PHP_BASE
 ARG PHP_BASE_DIGEST=

@@ -48,16 +48,23 @@ cmp -s "$MODDIR/libphp.so" "$MODDIR/libphp.so.scrambled" || die "Apache's libphp
 [ -f "$SCRAMBLED_ROOT/wp-includes/version.php" ] || die "no transformed WordPress in $SCRAMBLED_ROOT"
 
 # translate STDIN (PHP code without an open tag, as eval() takes it) into the
-# dialect: transform `<?php\n` + snippet, then strip the open tag again. With
+# dialect: transform `<?php ` + snippet, then strip the open tag again. With
 # SCRAMBLE_OPEN_TAG the dialect's open tag is a secret one (the token map's
-# "<?php" entry), so strip whatever the map says the tag is.
+# "<?php" entry), so strip whatever the map says the tag is. The snippet
+# starts on the tag's line, so its line numbers are eval()'s (and with
+# SCRAMBLE_GRAMMAR the line directives the transformer emits are too). A
+# snippet that starts with a comment comes back as tag + newline + the code
+# with a line directive (the transformer keeps a comment on the open tag's
+# line on a line of its own); the newline goes with the tag.
 translate_snippet() {
-    local in out tag
+    local in out tag sep
     in="$(mktemp)"; out="$(mktemp)"
     tag="$("$VANILLA_PHP" -r '$m = json_decode(file_get_contents($argv[1]), true); echo $m["<?php"] ?? "<?php";' "$TOKEN_MAP")"
-    { printf '<?php\n'; cat; } > "$in"
+    { printf '<?php '; cat; } > "$in"
     "$VANILLA_PHP" "$TRANSFORMER" "$in" "$out" "$TOKEN_MAP" >/dev/null
-    [ "$(head -c $((${#tag} + 1)) "$out" | tr '\n' N)" = "${tag}N" ] || die "unexpected transformer output for a config snippet"
+    [ "$(head -c ${#tag} "$out")" = "$tag" ] || die "unexpected transformer output for a config snippet"
+    sep="$(head -c $((${#tag} + 1)) "$out" | tail -c 1 | od -An -tx1 | tr -d ' \n')"
+    case "$sep" in 20|0a) ;; *) die "unexpected transformer output for a config snippet";; esac
     tail -c +$((${#tag} + 2)) "$out"
     rm -f "$in" "$out"
 }

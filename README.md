@@ -192,10 +192,13 @@ becomes `ghcr.io/encrypted-execution/wordpress:7.2.0-php8.5-apache`):
 Every publish also pushes an immutable `<full-git-sha>-<full-base-sha256-hex>`
 provenance tag (plus `-amd64` / `-arm64`), identifying both source and base. A
 base update therefore cannot overwrite an earlier commit's image. Publication
-reuses an existing tag only if its registry digest (or both multi-arch children)
-is exactly the tested result, and otherwise refuses the write. The base image
-and source revision are also recorded in `org.opencontainers.image.base.*` and
-`org.opencontainers.image.revision` labels:
+reuses an existing single-arch tag only when architecture, execution config,
+labels and ordered uncompressed layers match the tested image, and reuses a
+multi-arch tag only when both children are the expected registry manifests;
+otherwise it refuses the write. These semantic checks intentionally do not
+require Buildx's local export digest to equal GHCR's canonical registry digest.
+The base image and source revision are also recorded in
+`org.opencontainers.image.base.*` and `org.opencontainers.image.revision` labels:
 
 ```bash
 docker buildx imagetools inspect ghcr.io/encrypted-execution/wordpress:php8.5-apache \

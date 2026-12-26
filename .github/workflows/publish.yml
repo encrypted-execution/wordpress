@@ -125,6 +125,9 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
+      - name: Registry equivalence checker positive and negative controls
+        run: python3 tests/registry-image-match-test.py
+
       - name: Build latest/php8.5/apache on ${{ env.PHP_BASE }}@${{ needs.base.outputs.digest }}
         shell: bash
         run: |
@@ -135,7 +138,7 @@ jobs:
             --build-arg SOURCE_REVISION="${{ github.sha }}" \
             -t "$WP_IMAGE" latest/php8.5/apache
           built="$(jq -er '."containerimage.digest" // empty | select(test("^sha256:[0-9a-f]{64}$"))' "$RUNNER_TEMP/build-metadata.json")"
-          echo "built $WP_IMAGE manifest $built"
+          echo "Buildx local export digest for $WP_IMAGE: $built (GHCR may canonicalize to another digest)"
           # the WordPress version in the image must be the one the tags will claim
           want="$(sed -n "s/^[[:space:]]*version='\([0-9.]*\)';.*/\1/p" latest/php8.5/apache/Dockerfile)"
           have="$(docker run --rm --entrypoint php.vanilla "$WP_IMAGE" -r 'include "/usr/src/wordpress/wp-includes/version.php"; echo $wp_version;')"
@@ -179,14 +182,24 @@ jobs:
         run: |
           set -euo pipefail
           tag="$IMAGE:$IMMUTABLE-$ARCH"
-          built="$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/build-metadata.json")"
+          docker image inspect "$WP_IMAGE" > "$RUNNER_TEMP/tested-image-$ARCH.json"
+          verify_registry_content() {
+            # Buildx and GHCR can assign different manifest digests to the same
+            # content (observed on arm64: 97f9fa... vs GHCR 8f94bf...). Compare
+            # the tested image's architecture, config labels and ordered layers
+            # instead of confusing an exporter digest with immutable content.
+            docker buildx imagetools inspect "$tag" --format '{{json .Image}}' \
+              > "$RUNNER_TEMP/registry-image-$ARCH.json"
+            python3 tests/registry-image-match.py \
+              "$RUNNER_TEMP/tested-image-$ARCH.json" "$RUNNER_TEMP/registry-image-$ARCH.json"
+          }
           existing="$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest.Digest}}' 2>/dev/null | tr -d '"' || true)"
           if [ -n "$existing" ]; then
-            [ "$existing" = "$built" ] || {
-              echo "::error::immutable tag $tag already exists at $existing, refusing to overwrite it with $built"
+            verify_registry_content || {
+              echo "::error::immutable tag $tag does not contain the tested image; refusing to overwrite it"
               exit 1
             }
-            echo "$tag already contains the exact tested manifest $built; reuse without pushing"
+            echo "$tag already contains the exact tested image (registry digest $existing); reuse without pushing"
             exit 0
           fi
           docker tag "$WP_IMAGE" "$tag"
@@ -199,7 +212,9 @@ jobs:
             sleep $((attempt*15))
           done
           published="$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest.Digest}}' | tr -d '"')"
-          [ "$published" = "$built" ] || { echo "::error::$tag digest $published != tested $built"; exit 1; }
+          [ "$published" ] || { echo "::error::$tag has no registry digest"; exit 1; }
+          verify_registry_content
+          echo "verified tested image in the registry at $published"
 
   manifest:
     name: Publish multi-arch tags

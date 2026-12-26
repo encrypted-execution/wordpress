@@ -7,10 +7,13 @@
 A drop-in for the official [`wordpress:php8.5-apache`](https://hub.docker.com/_/wordpress/)
 image whose PHP interpreter only understands a **private dialect of PHP, generated
 for each container** when it first starts. At start-up WordPress core, your
-plugins and your themes are rewritten into that dialect; anything that was not,
-such as an uploaded web shell, a tampered plugin file or an `eval`'d payload, is
-rejected by the parser and never runs. Code written for one container is
-rejected by every other container, including another container of the same image.
+plugins and your themes are rewritten into that dialect. Untransformed PHP that
+later reaches the parser, such as an uploaded web shell or an `eval`'d payload,
+is rejected before it runs. Code written for one container is rejected by every
+other container, including another container of the same image. Source that the
+operator deliberately adds to `/var/www/html` is trusted and transformed on
+restart: this is source-level lexical binding, not cryptographic authorization or
+proof of who wrote a file.
 
 `ghcr.io/encrypted-execution/wordpress:php8.5-apache` is
 [docker-library/wordpress `latest/php8.5/apache`](https://github.com/docker-library/wordpress/tree/master/latest/php8.5/apache)
@@ -52,8 +55,9 @@ active:
 [encrypted-execution] grammar: scrambled (15 constructs in this dialect's own order)
 ```
 
-Cost on CI runners (GitHub `ubuntu-latest` amd64 and `ubuntu-24.04-arm`, 4
-CPUs, measured by `tests/test.sh`, `TIMING` line):
+Archived CI cost measurements on GitHub `ubuntu-latest` amd64 and
+`ubuntu-24.04-arm` (4 CPUs, `tests/test.sh` `TIMING` lines). They document the
+stated runs, not a new benchmark at every source revision:
 
 | Layers | Runner | Dialect build | WordPress transform (1,686 files) | `compose up` to HTTP ready |
 |---|---|---|---|---|
@@ -65,9 +69,10 @@ CPUs, measured by `tests/test.sh`, `TIMING` line):
 | **everything on (default)** | arm64 | 6.9 s | 3.3 s | 27 s |
 
 The dialect build happens only at a container's first start (restarts reuse the
-dialect); the WordPress transform runs at every start.
-Request handling is unchanged, since the scrambled grammar compiles to the
-same opcodes.
+dialect); the WordPress transform runs at every start. The transformed grammar
+compiles to the same AST and opcodes as vanilla PHP. CI checks output and
+business behavior; it does not measure or claim byte-for-byte request latency,
+and scanner/source-size costs are not inferred to be zero from opcode identity.
 
 WordPress keeps `display_errors = Off` and `log_errors = On` (upstream's
 `error-logging.ini`; CI checks it under the scrambled Apache module). A parse
@@ -245,9 +250,13 @@ At start (`docker-ee-wordpress-entrypoint`):
    media library, and uploads are **never** transformed: a PHP file that lands
    there stays vanilla and is rejected, also after a restart. The rest of the
    copy is then made `root:root`, directories `0755`, files `0644`: Apache and
-   PHP (`www-data`) cannot create, change or delete served code; uploads and
-   `wp-content/cache` are the only writable places (`EE_SERVED_WRITABLE=true`
-   in the base image keeps the source's ownership instead). Dialect
+   PHP (`www-data`) cannot create, change or delete served code. Under the
+   defaults, uploads and `wp-content/cache` are the writable application-data
+   exceptions; any additional operator-configured `EE_APP_EXCLUDE` paths keep
+   their original ownership and modes too. `EE_SERVED_WRITABLE=true`
+   in the base image keeps the source's ownership throughout the copy instead.
+   Executable files in the hardened copy retain execute permission as `0755`.
+   Dialect
    material (token map, scrambled binaries, build tree) is readable by root
    only.
 3. **WordPress specifics** (`ee-wordpress-post-transform`):
@@ -287,7 +296,7 @@ shows which dialect a container runs).
 | `SCRAMBLE_DIALECT` | `per-container` | `per-container`: fresh dialect at the container's first start, kept across `docker restart`. `baked`: the dialect built into the image (faster start, shared by every container of the image and recoverable by anyone who pulls it). |
 | `SCRAMBLE_SEED` | (random) | Derive the dialect from this seed: replicas behind a load balancer that set the same seed share a dialect. Keep it secret. |
 | `SCRAMBLE_ON_START` | `true` | `false` serves vanilla PHP with **no protection** (debugging / comparison only; logs a loud warning). |
-| `EE_APP_EXCLUDE` | `wp-content/uploads:wp-content/cache` | Paths under `/var/www/html` (`:`-separated) served from the volume as-is: not copied, not transformed, so PHP in them does not run. They are the only paths WordPress can write (the rest of the served copy is read-only to it). Use it for data directories (e.g. a cache that writes no PHP). Setting it replaces `wp-content/cache`, but your entries are always **added** to `wp-content/uploads`; uploads cannot be dropped from the list. |
+| `EE_APP_EXCLUDE` | `wp-content/uploads:wp-content/cache` | Paths under `/var/www/html` (`:`-separated) served from the volume as-is: not copied, not transformed, so ordinary vanilla PHP in them is rejected rather than made runnable by startup. The default two are the writable application-data exceptions; every additional path you configure is another such exception, while the rest of the served copy is root-owned and read-only to WordPress. Use it for data directories (e.g. a cache that writes no PHP). Setting it replaces the default cache entry, but your entries are always **added** to the mandatory `wp-content/uploads` exclusion; uploads cannot be dropped from the list. |
 | `EE_WORDPRESS_ALLOW_FILE_MODS` | `false` | `true` removes only the application-level `DISALLOW_FILE_MODS` mu-plugin. It does **not** grant filesystem write access or recommend `EE_SERVED_WRITABLE`; the default root-owned served tree still blocks writes (see below). |
 | `SCRAMBLE_FACTORS` | `all` | Lexical factors of the dialect (`keywords,operators,symbols,syntax` or `all`). |
 | `SCRAMBLE_OPEN_TAG` | `true` | Secret open tags: a vanilla `<?php`/`<?=` file is trapped at its open tag and logged (`encrypted-execution: vanilla PHP open tag ... rejected`). `WORDPRESS_CONFIG_EXTRA` keeps working, and plugin, theme and page-template headers written on the open tag's line (`<?php /* Template Name: Wide */ ?>`) are still found (the transformer moves the comment to its own line and keeps every line number). `false` to opt out. See [the base image](https://github.com/encrypted-execution/php#secret-open-tags-opt-in-scramble_open_tag). |
@@ -387,8 +396,10 @@ HTTP status:
   vanilla PHP. The harness requires at least 1,000 core files, at least one
   vanilla lint success, nonempty comparisons, and all result artifacts; an empty
   or undersized corpus fails. `tests/grammar-seeds.sh IMAGE 40` independently
-  requires exactly 120 positive file checks and 120 exact grammar-off controls;
-  a generator/probe failure or partial count is fatal.
+  sweeps 40 seeds × 3 core files and requires exactly 120 grammar-on in-effect
+  checks and 120 exact grammar-off controls (240 seed/file assertions total).
+  The control must return its exact no-grammar status and message; a
+  generator/probe failure, partial count or broad substitute oracle is fatal.
 
 Weekly ([`difftest-full.yml`](.github/workflows/difftest-full.yml)): the compile
 differential covers at least 10,000 files from the latest WordPress plus
@@ -409,12 +420,12 @@ Run the suite locally:
 
 ```bash
 docker build -t ee-wordpress:test latest/php8.5/apache
-SELFTEST=1 tests/test.sh                       # every layer: current run = RESULT: 49 passed, 0 failed
+SELFTEST=1 tests/test.sh                       # every layer; RESULT must have 0 failed
 SCRAMBLE_GRAMMAR=false tests/test.sh           # grammar opt-out; RESULT must have 0 failed
 SCRAMBLE_GRAMMAR=false SCRAMBLE_OPEN_TAG=false tests/test.sh   # lexical only; RESULT must have 0 failed
 SCRAMBLE_ON_START=false tests/test.sh          # injection-detecting control; RESULT must have 0 failed
 tests/entrypoint-cli.sh ee-wordpress:test       # CLI/exec/config: RESULT: 11 entrypoint/security checks passed
-tests/grammar-seeds.sh ee-wordpress:test 40     # exactly 120 positive + 120 control checks
+tests/grammar-seeds.sh ee-wordpress:test 40     # 40 seeds × 3 files: 120 on + 120 exact off controls
 ```
 
 ## Limitations
@@ -429,9 +440,10 @@ produces or reads PHP source at runtime sees the difference:
   code to `/var/www/html` and restart instead.
 * **Code that tokenizes or reads PHP source** (`token_get_all()`,
   `highlight_file()`, regexes over a file's own source) sees the dialect.
-* Every start copies and transforms `/var/www/html` except uploads (seconds
-  for WordPress plus typical plugins; the grammar about doubles the transform
-  time, see [Defaults](#defaults-everything-on)).
+* Every start copies and transforms `/var/www/html` except the configured
+  `EE_APP_EXCLUDE` data paths (seconds for WordPress plus typical plugins in the
+  archived timing table above; the grammar roughly doubled transform time in
+  those measurements).
 * **Arbitrary file read + public source:** the token map and the scrambled
   binaries are root-only, but `www-data` must read the served (transformed)
   code to run it. An attacker who can read arbitrary files as `www-data`

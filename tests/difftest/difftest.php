@@ -36,6 +36,11 @@ for ($i = 2; $i < $argc; $i++) {
 $list = array_values(array_filter(array_map('trim', file($opt['list'] ?? '/dev/null') ?: [])));
 
 if ($mode === 'compare') {
+    // An empty result tree is a harness failure, not a clean differential.
+    if (!$list) {
+        fwrite(STDERR, "compare: refusing to compare an empty case list\n");
+        exit(2);
+    }
     exit(compare($opt, $list));
 }
 

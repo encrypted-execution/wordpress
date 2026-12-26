@@ -124,7 +124,24 @@ if (isset($_SERVER['HTTP_X_FORWARDED_PROTO']) && strpos($_SERVER['HTTP_X_FORWARD
 }
 // (we include this by default because reverse proxying is extremely common in container environments)
 
-if ($configExtra = getenv_docker('WORDPRESS_CONFIG_EXTRA', '')) {
+// Encrypted Execution translates config code after WordPress is transformed.
+// Prefer that root:www-data 0640 state file over the original environment: a
+// later `docker exec` cannot inherit entrypoint-only exports. With scrambling
+// disabled its entrypoint removes the file, so upstream behavior is unchanged.
+$eeTranslatedConfigExtra = '/var/lib/encrypted-execution-wordpress/config-extra.php';
+if (file_exists($eeTranslatedConfigExtra)) {
+	if (!is_readable($eeTranslatedConfigExtra)) {
+		throw new RuntimeException('Encrypted Execution translated config is not readable by PHP');
+	}
+	$configExtra = file_get_contents($eeTranslatedConfigExtra);
+	if ($configExtra === false) {
+		throw new RuntimeException('Encrypted Execution translated config could not be loaded');
+	}
+}
+else {
+	$configExtra = getenv_docker('WORDPRESS_CONFIG_EXTRA', '');
+}
+if ($configExtra) {
 	eval($configExtra);
 }
 

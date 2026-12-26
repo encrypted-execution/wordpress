@@ -5,10 +5,13 @@ name: difftest-full
 #
 #   * compile differential (lint + opcode dumps, vanilla vs scrambled) over the
 #     LATEST WordPress core plus the latest WooCommerce, Yoast SEO, Jetpack,
-#     Elementor, Contact Form 7, Akismet and two block themes (~13k files);
-#   * live differential: that WordPress + plugins booted in both modes,
-#     every plugin activated through wp-admin, a WooCommerce product seeded,
-#     front-end / admin / REST pages exercised, results and PHP logs compared.
+#     Elementor, Contact Form 7, Akismet and two block themes (minimum 10k
+#     files; recent corpora are ~13k);
+#   * THREE-WAY live differential: independent stock WordPress, EE scrambling
+#     off, and EE scrambled. Every run must become ready, complete and validate
+#     installer/login, activate exactly six plugins, seed a positive Woo product
+#     ID, and satisfy body/REST/business-data assertions on 50 routes. Results,
+#     normalized logs, counts and input digests are retained.
 # The dialect engine's own differentials (regression corpus, PHP language
 # tests) run in encrypted-execution/php, which publishes the base image.
 on:
@@ -16,8 +19,13 @@ on:
     - cron: '17 6 * * 1'   # weekly, Monday 06:17 UTC
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 env:
   PHP_BASE: ghcr.io/encrypted-execution/php:8.5-apache
+  STOCK_WP_IMAGE: wordpress:php8.5-apache
+  DB_IMAGE: mariadb:11
   WP_IMAGE: ee-wordpress:difftest
 
 jobs:
@@ -28,38 +36,71 @@ jobs:
       matrix:
         runner: [ubuntu-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    timeout-minutes: 240
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
-      - name: Build latest/php8.5/apache
+      - name: Resolve exact build/control digests and build latest/php8.5/apache
         shell: bash
         run: |
           set -euo pipefail
           digest="$(docker buildx imagetools inspect "$PHP_BASE" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          stock="$(docker buildx imagetools inspect "$STOCK_WP_IMAGE" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          db="$(docker buildx imagetools inspect "$DB_IMAGE" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::invalid PHP base digest $digest"; exit 1; }
+          [[ "$stock" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::invalid stock WordPress digest $stock"; exit 1; }
+          [[ "$db" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::invalid database digest $db"; exit 1; }
+          echo "stock_digest=$stock" >> "$GITHUB_ENV"
+          echo "db_digest=$db" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/corpus-results" "$RUNNER_TEMP/plugin-results"
+          {
+            printf 'php_base\t%s@sha256:%s\n' "$PHP_BASE" "${digest#sha256:}"
+            printf 'stock_wordpress\t%s@%s\n' "$STOCK_WP_IMAGE" "$stock"
+            printf 'database\t%s@%s\n' "$DB_IMAGE" "$db"
+          } > "$RUNNER_TEMP/plugin-results/image-inputs.tsv"
           docker build --load --build-arg PHP_BASE="$PHP_BASE@$digest" --build-arg PHP_BASE_DIGEST="$digest" \
             -t "$WP_IMAGE" latest/php8.5/apache
 
-      - name: Download latest WordPress, plugins and block themes
+      - name: Download and account for latest WordPress, plugins and block themes
         shell: bash
         run: |
           set -euo pipefail
           C="$RUNNER_TEMP/corpus"; WP="$RUNNER_TEMP/wptree"; DL="$RUNNER_TEMP/dl"
           mkdir -p "$C/plugins" "$C/themes" "$DL"
-          url=$(curl -fsSL https://api.wordpress.org/core/version-check/1.7/ | jq -r '.offers[0].download')
-          curl -fsSL -o "$DL/wp.zip" "$url"; unzip -q "$DL/wp.zip" -d "$C"
+          sums="$RUNNER_TEMP/corpus-results/download-checksums.tsv"
+          offer=$(curl -fsSL https://api.wordpress.org/core/version-check/1.7/ | jq -er '.offers[0] | select(.locale == "en_US")')
+          version=$(jq -er '.version | select(test("^[0-9]+\\.[0-9]+(\\.[0-9]+)?$"))' <<<"$offer")
+          url=$(jq -er --arg wanted "https://downloads.wordpress.org/release/wordpress-$version.zip" '.download | select(. == $wanted)' <<<"$offer")
+          curl -fsSL -o "$DL/wp.zip" "$url"
+          unzip -q "$DL/wp.zip" -d "$C"
+          printf '%s\t%s\n' "$(sha256sum "$DL/wp.zip" | cut -d' ' -f1)" "$url" >> "$sums"
+          # Dynamic latest downloads are intentional for this updater. Restrict
+          # every URL to its exact official object and retain a sha256 receipt.
           for p in woocommerce wordpress-seo jetpack elementor contact-form-7 akismet; do
-            u=$(curl -gfsSL "https://api.wordpress.org/plugins/info/1.2/?action=plugin_information&request[slug]=$p" | jq -r .download_link)
-            echo "$p: $u"; curl -fsSL -o "$DL/$p.zip" "$u"; unzip -qo "$DL/$p.zip" -d "$C/plugins"
+            u=$(curl -gfsSL "https://api.wordpress.org/plugins/info/1.2/?action=plugin_information&request[slug]=$p" | jq -er .download_link)
+            [[ "$u" =~ ^https://downloads\.wordpress\.org/plugin/$p\.[A-Za-z0-9._-]+\.zip$ ]] || { echo "::error::unexpected $p download URL $u"; exit 1; }
+            echo "$p: $u"
+            curl -fsSL -o "$DL/$p.zip" "$u"
+            unzip -qo "$DL/$p.zip" -d "$C/plugins"
+            printf '%s\t%s\n' "$(sha256sum "$DL/$p.zip" | cut -d' ' -f1)" "$u" >> "$sums"
           done
           for t in twentytwentyfive twentytwentyfour; do
-            u=$(curl -gfsSL "https://api.wordpress.org/themes/info/1.2/?action=theme_information&request[slug]=$t" | jq -r .download_link)
-            echo "$t: $u"; curl -fsSL -o "$DL/$t.zip" "$u"; unzip -qo "$DL/$t.zip" -d "$C/themes"
+            u=$(curl -gfsSL "https://api.wordpress.org/themes/info/1.2/?action=theme_information&request[slug]=$t" | jq -er .download_link)
+            [[ "$u" =~ ^https://downloads\.wordpress\.org/theme/$t\.[A-Za-z0-9._-]+\.zip$ ]] || { echo "::error::unexpected $t download URL $u"; exit 1; }
+            echo "$t: $u"
+            curl -fsSL -o "$DL/$t.zip" "$u"
+            unzip -qo "$DL/$t.zip" -d "$C/themes"
+            printf '%s\t%s\n' "$(sha256sum "$DL/$t.zip" | cut -d' ' -f1)" "$u" >> "$sums"
           done
+          [ "$(find "$C/plugins" -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 6 ]
+          [ "$(find "$C/themes" -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 2 ]
+          files=$(find "$C" -type f -name '*.php' | wc -l)
+          [ "$files" -ge 10000 ] || { echo "::error::too-small differential corpus: $files"; exit 1; }
+          echo "downloaded corpus: $files PHP files"
           mkdir -p "$WP"; cp -a "$C/wordpress/." "$WP/"
           cp -a "$C/plugins/." "$WP/wp-content/plugins/"; cp -a "$C/themes/." "$WP/wp-content/themes/"
           cp latest/php8.5/apache/wp-config-docker.php "$WP/"
@@ -67,23 +108,35 @@ jobs:
       - name: Compile differential over WordPress + plugins + themes
         shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/corpus-results"
-          docker run --rm -v "$PWD/tests/difftest:/difftest:ro" -v "$RUNNER_TEMP/corpus:/corpus:ro" \
+          docker run --rm -e MIN_FILES=10000 \
+            -v "$PWD/tests/difftest:/difftest:ro" -v "$RUNNER_TEMP/corpus:/corpus:ro" \
             -v "$RUNNER_TEMP/corpus-results:/results" "$WP_IMAGE" /difftest/corpus-diff.sh \
             2>&1 | sed '/^  [0-9]*\/[0-9]*$/d'
+          test -s "$RUNNER_TEMP/corpus-results/counts.tsv"
+          test -f "$RUNNER_TEMP/corpus-results/mismatches-opcodes.txt"
+          test -f "$RUNNER_TEMP/corpus-results/opcode-diffs.txt"
 
-      - name: Live plugin differential (activate + exercise, vanilla vs scrambled)
-        run: tests/difftest/wp-plugins.sh "$WP_IMAGE" "$RUNNER_TEMP/wptree" "$RUNNER_TEMP/plugin-results" 18600
+      - name: Live three-way plugin differential (stock + EE vanilla + scrambled)
+        run: |
+          test -s "$RUNNER_TEMP/plugin-results/image-inputs.tsv"
+          tests/difftest/wp-plugins.sh "$WP_IMAGE" "$RUNNER_TEMP/wptree" "$RUNNER_TEMP/plugin-results" 18600 \
+            "$STOCK_WP_IMAGE@$stock_digest" "$DB_IMAGE@$db_digest"
+          test -s "$RUNNER_TEMP/plugin-results/summary.txt"
+          test -s "$RUNNER_TEMP/plugin-results/modes.tsv"
 
-      - name: Upload results
+      - name: Upload required results
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: difftest-${{ matrix.runner }}
           path: |
             ${{ runner.temp }}/corpus-results/*.txt
+            ${{ runner.temp }}/corpus-results/*.tsv
+            ${{ runner.temp }}/plugin-results/*.txt
+            ${{ runner.temp }}/plugin-results/*.tsv
             ${{ runner.temp }}/plugin-results/**/*.tsv
             ${{ runner.temp }}/plugin-results/**/*.txt
+            ${{ runner.temp }}/plugin-results/**/*.json
             ${{ runner.temp }}/plugin-results/**/debug.log
             ${{ runner.temp }}/plugin-results/**/container.log
-          if-no-files-found: ignore
+          if-no-files-found: error

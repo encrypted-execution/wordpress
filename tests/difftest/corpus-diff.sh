@@ -17,16 +17,21 @@ DICT=/var/lib/encrypted-execution/token-map.json
 T="${TRANSFORMER:-/usr/local/bin/ee-transform.php}"
 D=/difftest; OUT=/results; W=/w; R=$W/r   # work inside the container (bind mounts are slow)
 JOBS="${JOBS:-$(nproc)}"
+MIN_FILES="${MIN_FILES:-1}"
+[[ "$MIN_FILES" =~ ^[1-9][0-9]*$ ]] || { echo "MIN_FILES must be a positive integer" >&2; exit 2; }
 rm -rf $W; mkdir -p $W $R $OUT
 cp -a "${CORPUS:-/corpus}" $W/t
 ( cd $W/t && find . -name '*.php' -type f | sed 's|^\./||' | sort ) > $W/list
-echo "== $(wc -l < $W/list) PHP files =="
+files=$(wc -l < $W/list)
+[ "$files" -ge "$MIN_FILES" ] || { echo "RESULT: FAIL: corpus has $files PHP files; expected at least $MIN_FILES" >&2; exit 1; }
+echo "== $files PHP files (required minimum $MIN_FILES) =="
 printf '<?php opcache_compile_file($argv[1]);\n' > $W/wrap.php
 
 lint() { # php outfile
     ( cd $W/t && xargs -P "$JOBS" -I{} sh -c '"$0" -n -l "$1" >/dev/null 2>&1 && echo "$1"; exit 0' "$1" {} < $W/list | sort > "$2" )
 }
 lint /usr/local/bin/php.vanilla $R/lint-ok-vanilla.txt
+[ -s $R/lint-ok-vanilla.txt ] || { echo "RESULT: FAIL: vanilla PHP accepted zero corpus files" >&2; exit 1; }
 php.vanilla $D/difftest.php opdump --php /usr/local/bin/php.vanilla --wrapper $W/wrap.php --root $W/t --list $W/list --out $R/opv --jobs "$JOBS"
 php.vanilla $T --dir $W/t $DICT 2>&1 | tail -5
 php.vanilla $T $W/wrap.php $W/wrap.php $DICT >/dev/null
@@ -54,4 +59,9 @@ if [ -s $R/lint-regressions.txt ] || [ -s $R/mismatches-opcodes.txt ]; then
     head -50 $OUT/opcode-diffs.txt; head -20 $R/lint-regressions.txt
     exit 1
 fi
-echo "RESULT: compile differential clean ($(wc -l < $W/list) files)"
+for artifact in summary.txt list.txt lint-ok-vanilla.txt lint-ok-scrambled.txt lint-regressions.txt mismatches-opcodes.txt opcode-diffs.txt; do
+    [ -f "$OUT/$artifact" ] || { echo "RESULT: FAIL: required result artifact $OUT/$artifact missing" >&2; exit 1; }
+done
+printf 'php_files\t%s\nminimum_php_files\t%s\nvanilla_lint_ok\t%s\nscrambled_lint_ok\t%s\n' \
+    "$files" "$MIN_FILES" "$(wc -l < $R/lint-ok-vanilla.txt)" "$(wc -l < $R/lint-ok-scrambled.txt)" > "$OUT/counts.tsv"
+echo "RESULT: compile differential clean ($files files, minimum $MIN_FILES; all required artifacts written)"

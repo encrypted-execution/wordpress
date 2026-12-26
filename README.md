@@ -189,19 +189,33 @@ becomes `ghcr.io/encrypted-execution/wordpress:7.2.0-php8.5-apache`):
 |---|---|---|---|---|
 | `7.2.0-php8.5-apache`, `7.2-php8.5-apache`, `7-php8.5-apache`, `php8.5-apache`, `php8.5`, `latest` | 7.2 | 8.5 ([`ghcr.io/encrypted-execution/php:8.5-apache`](https://github.com/encrypted-execution/php)) | Apache (mod_php), Debian trixie | [`latest/php8.5/apache/Dockerfile`](latest/php8.5/apache/Dockerfile) |
 
-Every publish also pushes an immutable `<git-sha>-php8.5-apache` tag (plus
-`-amd64` / `-arm64`). The base image the build used is recorded in the
-`org.opencontainers.image.base.name` / `org.opencontainers.image.base.digest`
-labels:
+Every publish also pushes an immutable `<full-git-sha>-<full-base-sha256-hex>`
+provenance tag (plus `-amd64` / `-arm64`), identifying both source and base. A
+base update therefore cannot overwrite an earlier commit's image. Publication
+reuses an existing tag only if its registry digest (or both multi-arch children)
+is exactly the tested result, and otherwise refuses the write. The base image
+and source revision are also recorded in `org.opencontainers.image.base.*` and
+`org.opencontainers.image.revision` labels:
 
 ```bash
 docker buildx imagetools inspect ghcr.io/encrypted-execution/wordpress:php8.5-apache \
   --format '{{json .Image}}' | jq '.["linux/amd64"].config.Labels'
 ```
 
+The WordPress 7.2 archive build is pinned to SHA-256
+`acacf7a3a824549863e0815ad0f6b2733af8e57483957d44144bf1ba0fa8fc40`.
+WordPress.org does not publish a SHA-256 endpoint for this archive; that digest
+was independently computed after verifying the official archive against the
+upstream-published SHA-1 (`c637150bf7f49be7027514ba96cc3ff5389caf40`), and the
+build now verifies SHA-256 before extraction.
+
 The image is rebuilt, re-tested and re-published whenever the base image
 changes (a `php-base-updated` dispatch from the php repository, plus a daily
-digest check).
+digest check that skips an unchanged base). Version, PHP, `latest`, and retired
+legacy-name tags are **mutable aliases**, listed separately above and distinct
+from the immutable provenance tags. The whole publish pipeline is serialized;
+a superseded `main` push may publish its write-once provenance tags but cannot
+move any shared alias over a newer revision.
 
 ## How it works
 
@@ -238,8 +252,18 @@ At start (`docker-ee-wordpress-entrypoint`):
    * `DISALLOW_FILE_MODS` is set by an mu-plugin (unless your config already
      defines it): see [Plugins and themes](#plugins-and-themes).
    * `WORDPRESS_CONFIG_EXTRA` / `WORDPRESS_CONFIG_EXTRA_FILE`, which
-     `wp-config.php` `eval()`s on every request, are translated into the dialect.
-4. `apache2-foreground`.
+     `wp-config.php` `eval()`s on every request, are translated into the dialect
+     and stored as `root:www-data` `0640` below a `0750` parent at
+     `/var/lib/encrypted-execution-wordpress/`. The original file takes
+     precedence over inline config, as upstream. The persisted translation lets
+     later `docker exec` PHP processes use it without world-readable environment
+     dumps; other users cannot search the parent or read the snippet.
+4. The requested command, normally `apache2-foreground`. Non-Apache commands
+   follow the **same** install/populate, transform, post-transform, and
+   config-extra path: `docker run IMAGE php ...` works on fresh and existing
+   volumes. Initial entrypoint startup requires root; after startup,
+   `docker exec --user www-data ... php ...` can read the translated config and
+   transformed application without becoming root.
 
 Every step fails closed: if anything goes wrong the container exits instead of
 serving vanilla PHP. The vanilla interpreter stays in the image at rest, so a
@@ -261,7 +285,7 @@ shows which dialect a container runs).
 | `SCRAMBLE_SEED` | (random) | Derive the dialect from this seed: replicas behind a load balancer that set the same seed share a dialect. Keep it secret. |
 | `SCRAMBLE_ON_START` | `true` | `false` serves vanilla PHP with **no protection** (debugging / comparison only; logs a loud warning). |
 | `EE_APP_EXCLUDE` | `wp-content/uploads:wp-content/cache` | Paths under `/var/www/html` (`:`-separated) served from the volume as-is: not copied, not transformed, so PHP in them does not run. They are the only paths WordPress can write (the rest of the served copy is read-only to it). Use it for data directories (e.g. a cache that writes no PHP). Setting it replaces `wp-content/cache`, but your entries are always **added** to `wp-content/uploads`; uploads cannot be dropped from the list. |
-| `EE_WORDPRESS_ALLOW_FILE_MODS` | `false` | `true` re-enables installing/updating code from wp-admin (see below). |
+| `EE_WORDPRESS_ALLOW_FILE_MODS` | `false` | `true` removes only the application-level `DISALLOW_FILE_MODS` mu-plugin. It does **not** grant filesystem write access or recommend `EE_SERVED_WRITABLE`; the default root-owned served tree still blocks writes (see below). |
 | `SCRAMBLE_FACTORS` | `all` | Lexical factors of the dialect (`keywords,operators,symbols,syntax` or `all`). |
 | `SCRAMBLE_OPEN_TAG` | `true` | Secret open tags: a vanilla `<?php`/`<?=` file is trapped at its open tag and logged (`encrypted-execution: vanilla PHP open tag ... rejected`). `WORDPRESS_CONFIG_EXTRA` keeps working, and plugin, theme and page-template headers written on the open tag's line (`<?php /* Template Name: Wide */ ?>`) are still found (the transformer moves the comment to its own line and keeps every line number). `false` to opt out. See [the base image](https://github.com/encrypted-execution/php#secret-open-tags-opt-in-scramble_open_tag). |
 | `SCRAMBLE_GRAMMAR` | `true` | Scrambled grammar: the dialect has its own statement structure (`if`, loops, `try`, functions, classes, closures), so code in vanilla statement order does not parse even when it is spelled in the dialect. `false` to opt out. See [grammar scrambling](https://github.com/encrypted-execution/php/blob/main/engine/docs/grammar-scrambling.md). |
@@ -284,6 +308,15 @@ vanilla PHP into the served tree at runtime, which the scrambled interpreter
 rejects (by design: that is exactly what injected code looks like), and core
 auto-updates would break the site. Update WordPress core by pulling a newer
 image tag.
+
+`EE_WORDPRESS_ALLOW_FILE_MODS=true` is an explicit **application-policy opt-out
+only**: it omits the mu-plugin's `DISALLOW_FILE_MODS` definition. It neither
+mounts anything writable nor grants `www-data` permission to modify served code;
+with the defaults, the root-owned `0755` directories and `0644` files still block
+those writes. Do not casually combine it with `EE_SERVED_WRITABLE`, which is a
+separate, riskier opt-out from served-code filesystem hardening and is not needed
+for this policy switch. Outside a deliberately writable deployment, add code to
+`/var/www/html` and restart as shown above.
 
 ## What CI proves
 
@@ -321,7 +354,11 @@ HTTP status:
   by `get_plugins()` / `get_page_templates()` and the plugin runs; wp-admin
   code installs are refused.
 * **`WORDPRESS_CONFIG_EXTRA`** (an `if` and `define`s; the grammar reorders the
-  `if`) is translated into the dialect and in effect.
+  `if`) is translated into the dialect and in effect. A separate CI-wired
+  `tests/entrypoint-cli.sh` proves inline and file config on fresh/existing
+  volumes, non-Apache startup, and later root/www-data `docker exec`; it also
+  asserts exact `0750`/`0640` state permissions, the root startup requirement,
+  no secret-bearing logs, mandatory exclusions, and served-tree hardening.
 * **Injection (negative):** vanilla PHP planted in the served docroot,
   `uploads/`, `mu-plugins/` and appended to the active theme's `functions.php`
   does not execute (`INJECTED` never appears).
@@ -344,24 +381,37 @@ HTTP status:
   (`SELFTEST=1`).
 * **Compile differential:** every WordPress core file, transformed, compiles to
   the same opcodes under the scrambled interpreter as the original under
-  vanilla PHP.
+  vanilla PHP. The harness requires at least 1,000 core files, at least one
+  vanilla lint success, nonempty comparisons, and all result artifacts; an empty
+  or undersized corpus fails. `tests/grammar-seeds.sh IMAGE 40` independently
+  requires exactly 120 positive file checks and 120 exact grammar-off controls;
+  a generator/probe failure or partial count is fatal.
 
 Weekly ([`difftest-full.yml`](.github/workflows/difftest-full.yml)): the compile
-differential over the latest WordPress plus WooCommerce, Yoast SEO, Jetpack,
-Elementor, Contact Form 7, Akismet and two block themes, and a live
-differential that activates every plugin and compares 48 pages and the PHP
-logs between vanilla and scrambled runs. The dialect engine's own tests (a
-regression corpus and PHP's language test suite) run in
-[encrypted-execution/php](https://github.com/encrypted-execution/php).
+differential covers at least 10,000 files from the latest WordPress plus
+WooCommerce, Yoast SEO, Jetpack, Elementor, Contact Form 7, Akismet and two block
+themes, and records every downloaded ZIP's SHA-256 and all input image digests.
+The live differential runs independent stock `wordpress:php8.5-apache`, this
+image with scrambling off, and this image scrambled, so scrambling-off is not
+the sole oracle. Each mode must become ready, validate installer/login response
+bodies, activate exactly those six plugins, create a positive Woo product ID,
+and pass representative response-body, REST JSON, product/cart, authenticated
+user, plugin, and admin assertions on exactly 50 routes. Status/title/error
+flags and normalized PHP logs are compared, and required result files upload
+with `if-no-files-found: error`. The unused, unexecuted PHPUnit convenience
+script was removed. The dialect engine's own tests (a regression corpus and
+PHP's language test suite) run in [encrypted-execution/php](https://github.com/encrypted-execution/php).
 
 Run the suite locally:
 
 ```bash
 docker build -t ee-wordpress:test latest/php8.5/apache
-SELFTEST=1 tests/test.sh                       # every layer => RESULT: 46 passed, 0 failed
-SCRAMBLE_GRAMMAR=false tests/test.sh           # opt-out => RESULT: 43 passed, 0 failed
-SCRAMBLE_GRAMMAR=false SCRAMBLE_OPEN_TAG=false tests/test.sh   # lexical only => RESULT: 41 passed, 0 failed
-SCRAMBLE_ON_START=false tests/test.sh          # control => RESULT: 10 passed, 0 failed
+SELFTEST=1 tests/test.sh                       # every layer: current run = RESULT: 49 passed, 0 failed
+SCRAMBLE_GRAMMAR=false tests/test.sh           # grammar opt-out; RESULT must have 0 failed
+SCRAMBLE_GRAMMAR=false SCRAMBLE_OPEN_TAG=false tests/test.sh   # lexical only; RESULT must have 0 failed
+SCRAMBLE_ON_START=false tests/test.sh          # injection-detecting control; RESULT must have 0 failed
+tests/entrypoint-cli.sh ee-wordpress:test       # CLI/exec/config: RESULT: 11 entrypoint/security checks passed
+tests/grammar-seeds.sh ee-wordpress:test 40     # exactly 120 positive + 120 control checks
 ```
 
 ## Limitations
@@ -407,10 +457,13 @@ scrambling dictionary (it served vanilla PHP) and has been deleted.
 
 ## Upstream
 
-This repository is a fork of [docker-library/wordpress](https://github.com/docker-library/wordpress);
-`latest/php8.5/apache/docker-entrypoint.sh` and `wp-config-docker.php` are
-upstream's, unmodified, and the Dockerfile differs only where its header says.
-Thanks to the Docker community, the WordPress community and the PHP community.
+This repository is a fork of [docker-library/wordpress](https://github.com/docker-library/wordpress).
+`latest/php8.5/apache/docker-entrypoint.sh` is upstream's, unmodified.
+`wp-config-docker.php` has one clearly marked Encrypted Execution block that
+prefers its securely persisted translated config snippet and otherwise retains
+upstream's environment-file/inline behavior. The Dockerfile differs only where
+its header says. Thanks to the Docker community, the WordPress community and
+the PHP community.
 
 ## License
 

@@ -1,16 +1,17 @@
 name: publish
 
 # Publishes ghcr.io/encrypted-execution/wordpress from latest/php8.5/apache,
-# with docker-library/wordpress style tags:
+# with docker-library/wordpress style mutable aliases:
 #
 #   <wp>-php8.5-apache  <wp-minor>-php8.5-apache  <wp-major>-php8.5-apache
 #   php8.5-apache  php8.5  latest          (e.g. 7.2.0-, 7.2-, 7-php8.5-apache)
-#   <sha>-php8.5-apache  (+ -amd64 / -arm64 per architecture)
 #
-# Per architecture: native build (ubuntu-latest / ubuntu-24.04-arm) FROM the
-# base pinned by digest, the full test suite on that exact image, and only
-# then a push of an arch-suffixed tag. The manifest job moves the shared tags
-# only if every architecture passed.
+# Immutable provenance tags identify BOTH source and base:
+#   <full-git-sha>-<full-base-sha256-hex>  (+ -amd64 / -arm64)
+# A base update therefore gets a new tag instead of overwriting a commit tag.
+# Each per-architecture tag is created only after that exact image passes the
+# full suite. The manifest job creates the immutable multi-arch tag and moves
+# shared aliases only if every architecture passed.
 #
 # Transition: the retired ghcr.io/encrypted-execution/encrypted-wordpress:latest
 # is re-pointed at the same multi-arch image (see README, Deprecated).
@@ -36,11 +37,15 @@ on:
   schedule:
     - cron: '41 5 * * *'   # daily 05:41 UTC: base-image digest check
 
-# One publish run per commit at a time: a second run for the same commit
-# (re-run, base update racing a push) waits instead of racing on the tags.
+# Serialize the ENTIRE pipeline, across source revisions and base updates. An
+# older run can never build while a newer run moves shared aliases. The push
+# revision guard in manifest also protects against a push landing mid-run.
 concurrency:
-  group: publish-${{ github.workflow }}-${{ github.sha }}
+  group: publish-${{ github.workflow }}
   cancel-in-progress: false
+
+permissions:
+  contents: read
 
 env:
   IMAGE: ghcr.io/encrypted-execution/wordpress
@@ -54,20 +59,29 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       digest: ${{ steps.r.outputs.digest }}
+      immutable: ${{ steps.r.outputs.immutable }}
       build: ${{ steps.r.outputs.build }}
     steps:
-      - uses: docker/setup-buildx-action@v4
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
       - id: r
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
           PAYLOAD: ${{ toJSON(github.event.client_payload) }}
+          SOURCE_REVISION: ${{ github.sha }}
         run: |
           set -euo pipefail
+          # Dynamic by design: this is the deliberate base-update mechanism.
+          # Restrict resolution to this exact repository/tag and require a full
+          # sha256 digest; every build records and later verifies that digest.
           digest="$(docker buildx imagetools inspect "$PHP_BASE" --format '{{json .Manifest.Digest}}' | tr -d '"')"
-          [[ "$digest" == sha256:* ]] || { echo "::error::cannot resolve $PHP_BASE"; exit 1; }
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::cannot resolve $PHP_BASE to one sha256 digest"; exit 1; }
+          immutable="$SOURCE_REVISION-${digest#sha256:}"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "immutable=$immutable" >> "$GITHUB_OUTPUT"
           echo "base $PHP_BASE = $digest"
+          echo "immutable provenance: $IMAGE:$immutable (+ -amd64/-arm64)"
           if [ "$EVENT" = repository_dispatch ]; then
             echo "dispatch payload: $PAYLOAD"
           fi
@@ -106,18 +120,22 @@ jobs:
       WP_IMAGE: ee-wordpress:publish
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Build latest/php8.5/apache on ${{ env.PHP_BASE }}@${{ needs.base.outputs.digest }}
         shell: bash
         run: |
           set -euo pipefail
           d="${{ needs.base.outputs.digest }}"
-          docker build --load --build-arg PHP_BASE="$PHP_BASE@$d" --build-arg PHP_BASE_DIGEST="$d" \
+          docker buildx build --load --metadata-file "$RUNNER_TEMP/build-metadata.json" \
+            --build-arg PHP_BASE="$PHP_BASE@$d" --build-arg PHP_BASE_DIGEST="$d" \
+            --build-arg SOURCE_REVISION="${{ github.sha }}" \
             -t "$WP_IMAGE" latest/php8.5/apache
+          built="$(jq -er '."containerimage.digest" // empty | select(test("^sha256:[0-9a-f]{64}$"))' "$RUNNER_TEMP/build-metadata.json")"
+          echo "built $WP_IMAGE manifest $built"
           # the WordPress version in the image must be the one the tags will claim
           want="$(sed -n "s/^[[:space:]]*version='\([0-9.]*\)';.*/\1/p" latest/php8.5/apache/Dockerfile)"
           have="$(docker run --rm --entrypoint php.vanilla "$WP_IMAGE" -r 'include "/usr/src/wordpress/wp-includes/version.php"; echo $wp_version;')"
@@ -130,28 +148,47 @@ jobs:
           SELFTEST: '1'
         run: tests/test.sh
 
+      - name: Non-Apache CLI, docker exec and config-extra startup contract
+        run: tests/entrypoint-cli.sh "$WP_IMAGE"
+
       - name: WordPress core compile differential (lint + opcode dumps)
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/wpcore"
-          docker run --rm -e CORPUS=/usr/src/wordpress -v "$PWD/tests/difftest:/difftest:ro" \
-            -v "$RUNNER_TEMP/wpcore:/results" "$WP_IMAGE" /difftest/corpus-diff.sh 2>&1 | sed '/^  [0-9]*\/[0-9]*$/d'
+          docker run --rm -e CORPUS=/usr/src/wordpress -e MIN_FILES=1000 \
+            -v "$PWD/tests/difftest:/difftest:ro" -v "$RUNNER_TEMP/wpcore:/results" \
+            "$WP_IMAGE" /difftest/corpus-diff.sh 2>&1 | sed '/^  [0-9]*\/[0-9]*$/d'
 
       - name: Unscrambled control - negative suite must detect injection
         env:
           SCRAMBLE_ON_START: 'false'
         run: tests/test.sh
 
-      - uses: docker/login-action@v4
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Push the tested image (arch-specific tag)
+      - name: Push the tested image (write-once arch provenance tag)
         shell: bash
+        env:
+          IMMUTABLE: ${{ needs.base.outputs.immutable }}
+          ARCH: ${{ matrix.arch }}
         run: |
-          tag="$IMAGE:${{ github.sha }}-$VARIANT-${{ matrix.arch }}"
+          set -euo pipefail
+          tag="$IMAGE:$IMMUTABLE-$ARCH"
+          built="$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/build-metadata.json")"
+          existing="$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest.Digest}}' 2>/dev/null | tr -d '"' || true)"
+          if [ -n "$existing" ]; then
+            [ "$existing" = "$built" ] || {
+              echo "::error::immutable tag $tag already exists at $existing, refusing to overwrite it with $built"
+              exit 1
+            }
+            echo "$tag already contains the exact tested manifest $built; reuse without pushing"
+            exit 0
+          fi
           docker tag "$WP_IMAGE" "$tag"
           # Both arch jobs push concurrently; arch-independent layers can race
           # on GHCR ("unknown blob" / "denied"). Pushes are idempotent: retry.
@@ -161,6 +198,8 @@ jobs:
             echo "push attempt $attempt failed; retrying in $((attempt*15))s" >&2
             sleep $((attempt*15))
           done
+          published="$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          [ "$published" = "$built" ] || { echo "::error::$tag digest $published != tested $built"; exit 1; }
 
   manifest:
     name: Publish multi-arch tags
@@ -172,38 +211,87 @@ jobs:
       packages: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish multi-arch tags
+      - name: Publish write-once provenance, then guarded mutable aliases
         shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          SOURCE_REVISION: ${{ github.sha }}
+          IMMUTABLE: ${{ needs.base.outputs.immutable }}
+          EXPECTED_BASE: ${{ needs.base.outputs.digest }}
         run: |
           set -euo pipefail
-          src="$IMAGE:${{ github.sha }}-$VARIANT"
+          src="$IMAGE:$IMMUTABLE"
           v="$(sed -n "s/^[[:space:]]*version='\([0-9.]*\)';.*/\1/p" latest/php8.5/apache/Dockerfile)"
           [[ "$v" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::WordPress version '$v'"; exit 1; }
           full="$v"; [[ "$v" =~ ^[0-9]+\.[0-9]+$ ]] && full="$v.0"   # upstream tags 7.2 as 7.2.0
           minor="${full%.*}"; major="${full%%.*}"
-          # both arch images must be built on the same, expected base
+          # Both arch images must carry the exact source/base provenance.
           for arch in amd64 arm64; do
-            b="$(docker buildx imagetools inspect "$src-$arch" --format '{{json .Image.Config.Labels}}' | jq -r '."org.opencontainers.image.base.digest"')"
-            echo "$arch: base $b"
-            [ "$b" = "${{ needs.base.outputs.digest }}" ] || { echo "::error::$arch built on $b"; exit 1; }
+            labels="$(docker buildx imagetools inspect "$src-$arch" --format '{{json .Image.Config.Labels}}')"
+            b="$(jq -r '."org.opencontainers.image.base.digest"' <<<"$labels")"
+            r="$(jq -r '."org.opencontainers.image.revision"' <<<"$labels")"
+            echo "$arch: source $r, base $b"
+            [ "$b" = "$EXPECTED_BASE" ] || { echo "::error::$arch built on $b"; exit 1; }
+            [ "$r" = "$SOURCE_REVISION" ] || { echo "::error::$arch source $r"; exit 1; }
           done
+
+          create_retry() {
+            local attempt
+            for attempt in 1 2 3; do
+              if docker buildx imagetools create "$@"; then return 0; fi
+              [ "$attempt" = 3 ] && return 1
+              sleep $((attempt*15))
+            done
+          }
+
+          # The unsuffixed provenance tag is write-once too. Reuse is accepted
+          # only when its existing index points at the exact two arch digests.
+          amd64="$(docker buildx imagetools inspect "$src-amd64" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          arm64="$(docker buildx imagetools inspect "$src-arm64" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          if existing="$(docker buildx imagetools inspect "$src" --format '{{json .Manifest}}' 2>/dev/null)"; then
+            EXPECTED_AMD64="$amd64" EXPECTED_ARM64="$arm64" python3 -c '
+          import json, os, sys
+          m = json.load(sys.stdin)
+          want = sorted([("amd64", os.environ["EXPECTED_AMD64"]), ("arm64", os.environ["EXPECTED_ARM64"])])
+          got = sorted((x.get("platform", {}).get("architecture"), x.get("digest")) for x in m.get("manifests", []))
+          if got != want:
+              print(f"immutable manifest children differ: got {got}, want {want}", file=sys.stderr)
+              sys.exit(1)
+          ' <<<"$existing" || { echo "::error::refusing to overwrite immutable $src"; exit 1; }
+            echo "$src already has the exact immutable arch references; reuse without overwriting"
+          else
+            create_retry -t "$src" "$src-amd64" "$src-arm64"
+          fi
+          echo "published immutable provenance $src"
+
+          if [ "$EVENT" = push ]; then
+            # Query the remote, not a possibly stale local fetch. A superseded
+            # push keeps its immutable arch/manifest tags but cannot move any
+            # shared latest/version/legacy alias over a newer source revision.
+            expected="$(git ls-remote https://github.com/encrypted-execution/wordpress.git refs/heads/main | cut -f1)"
+            [[ "$expected" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot resolve origin/main"; exit 1; }
+            if [ "$expected" != "$SOURCE_REVISION" ]; then
+              echo "::notice::$SOURCE_REVISION is superseded by origin/main $expected; immutable tags published, mutable aliases left unchanged"
+              exit 0
+            fi
+          fi
+
+          # Mutable aliases, deliberately separate from immutable provenance.
           tags=(
             "$IMAGE:$full-$VARIANT" "$IMAGE:$minor-$VARIANT" "$IMAGE:$major-$VARIANT"
-            "$IMAGE:$VARIANT" "$IMAGE:php8.5" "$IMAGE:latest" "$src"
+            "$IMAGE:$VARIANT" "$IMAGE:php8.5" "$IMAGE:latest"
             "$LEGACY_IMAGE:latest"
           )
           args=(); for t in "${tags[@]}"; do args+=(-t "$t"); done
-          for attempt in 1 2 3; do
-            if docker buildx imagetools create "${args[@]}" "$src-amd64" "$src-arm64"; then break; fi
-            [ "$attempt" = 3 ] && exit 1
-            sleep $((attempt*15))
-          done
-          for t in "${tags[@]}"; do echo "published $t"; done
+          create_retry "${args[@]}" "$src"
+          for t in "${tags[@]}"; do echo "published mutable alias $t"; done
           docker buildx imagetools inspect "$IMAGE:$VARIANT"

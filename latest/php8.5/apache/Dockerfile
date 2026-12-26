@@ -145,10 +145,13 @@ RUN set -eux; \
 
 RUN set -eux; \
 	version='7.2'; \
-	sha1='c637150bf7f49be7027514ba96cc3ff5389caf40'; \
+	# WordPress publishes SHA-1 (c637150bf7f49be7027514ba96cc3ff5389caf40), not
+	# SHA-256. This SHA-256 was computed from the official wordpress.org archive
+	# after independently verifying that published SHA-1; use SHA-256 at build.
+	sha256='acacf7a3a824549863e0815ad0f6b2733af8e57483957d44144bf1ba0fa8fc40'; \
 	\
 	curl -o wordpress.tar.gz -fL "https://wordpress.org/wordpress-$version.tar.gz"; \
-	echo "$sha1 *wordpress.tar.gz" | sha1sum -c -; \
+	echo "$sha256 *wordpress.tar.gz" | sha256sum -c -; \
 	\
 # upstream tarballs include ./wordpress/ so this gives us /usr/src/wordpress
 	tar -xzf wordpress.tar.gz -C /usr/src/; \
@@ -201,9 +204,9 @@ RUN ln -svfT docker-entrypoint.sh /usr/local/bin/docker-ensure-installed.sh
 #      which are symlinked to the volume (uploads: persistent, not copied,
 #      never transformed), Apache pointed at the copy
 #   3. ee-wordpress-post-transform: WordPress specifics (verifies the uploads
-#      link, disables runtime code changes, translates WORDPRESS_CONFIG_EXTRA
-#      into the dialect)
-#   4. apache2-foreground
+#      link, applies the runtime-code application policy, securely persists the
+#      WORDPRESS_CONFIG_EXTRA translation for Apache/CLI/docker exec)
+#   4. the requested command (Apache or non-Apache: both get steps 1-3)
 # Every step fails closed: the container never serves vanilla PHP by accident.
 COPY docker-ee-wordpress-entrypoint ee-wordpress-post-transform /usr/local/bin/
 # a no-op command whose name starts with "apache2", so the upstream script
@@ -239,7 +242,9 @@ ENV SCRAMBLE_FACTORS=all \
 
 ARG PHP_BASE
 ARG PHP_BASE_DIGEST=
+ARG SOURCE_REVISION=
 LABEL org.opencontainers.image.source="https://github.com/encrypted-execution/wordpress" \
+      org.opencontainers.image.revision="${SOURCE_REVISION}" \
       org.opencontainers.image.description="Drop-in wordpress:php8.5-apache on encrypted-execution PHP: a private scrambled PHP dialect per container; injected vanilla PHP does not parse" \
       org.opencontainers.image.licenses="GPL-2.0-or-later AND PHP-3.01 AND Apache-2.0" \
       org.opencontainers.image.base.name="${PHP_BASE}" \

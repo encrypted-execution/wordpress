@@ -197,8 +197,9 @@ becomes `ghcr.io/encrypted-execution/wordpress:7.2.0-php8.5-apache`):
 Every publish also pushes an immutable `<full-git-sha>-<full-base-sha256-hex>`
 provenance tag (plus `-amd64` / `-arm64`), identifying both source and base. A
 base update therefore cannot overwrite an earlier commit's image. Publication
-reuses an existing single-arch tag only when architecture, execution config,
-labels and ordered uncompressed layers match the tested image, and reuses a
+reuses an existing single-arch tag only when architecture, execution config
+(including environment, exposed ports and user), labels and ordered
+uncompressed layers match the tested image, and reuses a
 multi-arch tag only when both children are the expected registry manifests;
 otherwise it refuses the write. These semantic checks intentionally do not
 require Buildx's local export digest to equal GHCR's canonical registry digest.
@@ -410,8 +411,9 @@ image with scrambling off, and this image scrambled, so scrambling-off is not
 the sole oracle. Each mode must become ready, validate installer/login response
 bodies, activate exactly those six plugins, create a positive Woo product ID,
 and pass representative response-body, REST JSON, product/cart, authenticated
-user, plugin, and admin assertions on exactly 50 routes. Status/title/error
-flags and normalized PHP logs are compared, and required result files upload
+user, plugin, and admin assertions on 17 of the exactly 50 routes exercised
+per mode. Status/title/error flags for all 50 routes and normalized PHP logs
+are compared, and required result files upload
 with `if-no-files-found: error`. The unused, unexecuted PHPUnit convenience
 script was removed. The dialect engine's own tests (a regression corpus and
 PHP's language test suite) run in [encrypted-execution/php](https://github.com/encrypted-execution/php).

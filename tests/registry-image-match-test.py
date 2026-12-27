@@ -19,6 +19,13 @@ CONFIG = {
     "Entrypoint": ["docker-ee-wordpress-entrypoint"],
     "Cmd": ["apache2-foreground"],
     "WorkingDir": "/var/www/html",
+    "Env": [
+        "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "SCRAMBLE_ON_START=true",
+        "SCRAMBLE_FACTORS=all",
+    ],
+    "ExposedPorts": {"80/tcp": {}},
+    "User": "",
     "Volumes": {"/var/www/html": {}},
     "Labels": {
         "org.opencontainers.image.source": "https://github.com/encrypted-execution/wordpress",
@@ -76,6 +83,23 @@ cases.append(("missing layer evidence", LOCAL, changed))
 changed = copy.deepcopy(LOCAL)
 del changed[0]["RootFS"]["Layers"]
 cases.append(("missing tested layer evidence", changed, REGISTRY))
+# The security-relevant case: same layers/labels/entrypoint, but the registry
+# image's environment turns scrambling off. That must not pass as identical.
+changed = copy.deepcopy(REGISTRY)
+changed["config"]["Env"] = [
+    "SCRAMBLE_ON_START=false" if item == "SCRAMBLE_ON_START=true" else item
+    for item in changed["config"]["Env"]
+]
+cases.append(("environment SCRAMBLE_ON_START flip", LOCAL, changed))
+changed = copy.deepcopy(REGISTRY)
+del changed["config"]["Env"]
+cases.append(("missing registry environment", LOCAL, changed))
+changed = copy.deepcopy(REGISTRY)
+changed["config"]["ExposedPorts"] = {"8080/tcp": {}}
+cases.append(("exposed ports", LOCAL, changed))
+changed = copy.deepcopy(REGISTRY)
+changed["config"]["User"] = "www-data"
+cases.append(("user", LOCAL, changed))
 
 for name, local, registry in cases:
     try:
@@ -106,4 +130,4 @@ with tempfile.TemporaryDirectory() as tmp:
     )
     assert result.returncode == 1, "tampered registry label returned exit 0"
 print("PASS: CLI returns 0 for equivalent images and 1 for tampered images")
-print("RESULT: registry equivalence 13 checks passed")
+print("RESULT: registry equivalence 17 checks passed")

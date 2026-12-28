@@ -10,7 +10,8 @@ name: difftest-full
 #   * THREE-WAY live differential: independent stock WordPress, EE scrambling
 #     off, and EE scrambled. Every run must become ready, complete and validate
 #     installer/login, activate exactly six plugins, seed a positive Woo product
-#     ID, and satisfy body/REST/business-data assertions on 50 routes. Results,
+#     ID, prove bounded public-catalog readiness, and satisfy body/REST/business
+#     assertions on 17 of 50 routes. Readiness attempts, failing responses,
 #     normalized logs, counts and input digests are retained.
 # The dialect engine's own differentials (regression corpus, PHP language
 # tests) run in encrypted-execution/php, which publishes the base image.
@@ -43,6 +44,9 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Catalog readiness and route-count unit tests
+        run: tests/difftest/catalog-readiness-test.sh
 
       - name: Resolve exact build/control digests and build latest/php8.5/apache
         shell: bash
@@ -137,6 +141,8 @@ jobs:
             ${{ runner.temp }}/plugin-results/**/*.tsv
             ${{ runner.temp }}/plugin-results/**/*.txt
             ${{ runner.temp }}/plugin-results/**/*.json
+            ${{ runner.temp }}/plugin-results/**/catalog-shop.html
+            ${{ runner.temp }}/plugin-results/**/failure-response.html
             ${{ runner.temp }}/plugin-results/**/debug.log
             ${{ runner.temp }}/plugin-results/**/container.log
           if-no-files-found: error

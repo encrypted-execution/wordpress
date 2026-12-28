@@ -9,6 +9,8 @@
 #   difftest/wp-plugins.sh IMAGE WPDIR OUTDIR [PORT] [STOCK_IMAGE] [DB_IMAGE]
 # STOCK_IMAGE/DB_IMAGE default to official tags; CI pins both by digest.
 set -Eeuo pipefail
+# shellcheck source=tests/difftest/catalog-readiness.sh
+source "$(dirname "$0")/catalog-readiness.sh"
 IMAGE=$1
 WPDIR=$2
 OUT=$3
@@ -20,6 +22,7 @@ NET=$P-net
 BASE="http://localhost:$PORT"
 ADMIN_PASS='Str0ng!Pass#2026'
 EXPECTED_URLS=50
+EXPECTED_POSITIVE_ASSERTIONS=17
 EXPECTED_PLUGINS=(akismet contact-form-7 elementor jetpack woocommerce wordpress-seo)
 mkdir -p "$OUT"
 
@@ -40,13 +43,18 @@ while IFS= read -r plugin; do plugins+=("$plugin"); done < <(
 # The count is guarded below against the actual emitted pages; derive any
 # documentation number from this same test rather than a free-running estimate.
 
+retain_failure_response() { # mode response-file
+    # Keep just the diagnostic response, rather than uploading every full page.
+    cp "$2" "$OUT/$1/failure-response.html" 2>/dev/null || true
+}
+
 require_body() { # mode relative-url expected-code body-file regex...
     local mode=$1 url=$2 want=$3 file=$4 re
     shift 4
-    [ -s "$file" ] || { echo "FAIL[$mode] $url has an empty response body" >&2; return 1; }
-    [ "$REPLY_CODE" = "$want" ] || { echo "FAIL[$mode] $url HTTP $REPLY_CODE, expected $want" >&2; return 1; }
+    [ -s "$file" ] || { retain_failure_response "$mode" "$file"; echo "FAIL[$mode] $url has an empty response body" >&2; return 1; }
+    [ "$REPLY_CODE" = "$want" ] || { retain_failure_response "$mode" "$file"; echo "FAIL[$mode] $url HTTP $REPLY_CODE, expected $want" >&2; return 1; }
     for re in "$@"; do
-        grep -qE -- "$re" "$file" || { echo "FAIL[$mode] $url missing body assertion: $re" >&2; return 1; }
+        grep -qE -- "$re" "$file" || { retain_failure_response "$mode" "$file"; echo "FAIL[$mode] $url missing body assertion: $re" >&2; return 1; }
     done
     printf '%s\tbody\t%s\n' "$url" OK >> "$CURRENT_ASSERTIONS"
 }
@@ -54,14 +62,14 @@ require_body() { # mode relative-url expected-code body-file regex...
 require_json() { # mode relative-url expected-code body-file jq-filter [args...]
     local mode=$1 url=$2 want=$3 file=$4 filter=$5
     shift 5
-    [ -s "$file" ] || { echo "FAIL[$mode] $url has an empty JSON response" >&2; return 1; }
-    [ "$REPLY_CODE" = "$want" ] || { echo "FAIL[$mode] $url HTTP $REPLY_CODE, expected $want" >&2; return 1; }
-    jq -e "$@" "$filter" "$file" >/dev/null || { echo "FAIL[$mode] $url failed JSON assertion: $filter" >&2; head -c 500 "$file" >&2; echo >&2; return 1; }
+    [ -s "$file" ] || { retain_failure_response "$mode" "$file"; echo "FAIL[$mode] $url has an empty JSON response" >&2; return 1; }
+    [ "$REPLY_CODE" = "$want" ] || { retain_failure_response "$mode" "$file"; echo "FAIL[$mode] $url HTTP $REPLY_CODE, expected $want" >&2; return 1; }
+    jq -e "$@" "$filter" "$file" >/dev/null || { retain_failure_response "$mode" "$file"; echo "FAIL[$mode] $url failed JSON assertion: $filter" >&2; head -c 500 "$file" >&2; echo >&2; return 1; }
     printf '%s\tjson\t%s\n' "$url" OK >> "$CURRENT_ASSERTIONS"
 }
 
 run_mode() { # label stock|vanilla|scrambled, image, scramble(true|false)
-    local label=$1 image=$2 mode=$3 o="$OUT/$1" jar c i ready code nonce pid url f title err
+    local label=$1 image=$2 mode=$3 o="$OUT/$1" jar c i ready code nonce pid url f title err positive_count positive_route_count
     CURRENT_ASSERTIONS="$o/assertions.tsv"
     mkdir -p "$o"
     cleanup
@@ -78,10 +86,12 @@ run_mode() { # label stock|vanilla|scrambled, image, scramble(true|false)
         echo "FAIL[$label]: database never became healthy" >&2
         return 1
     fi
+    # Keep warning/error bodies for every HTML comparison. REST responses must
+    # stay machine-readable; their warnings remain in debug.log comparison.
     docker create --name $P-wp --network $NET -p $PORT:80 -e SCRAMBLE_ON_START=$mode \
         -e WORDPRESS_DB_HOST=$P-db -e WORDPRESS_DB_USER=wordpress -e WORDPRESS_DB_PASSWORD=wordpress \
         -e WORDPRESS_DB_NAME=wordpress -e WORDPRESS_DEBUG=1 \
-        -e WORDPRESS_CONFIG_EXTRA="define('WP_DEBUG_LOG', '/tmp/wp-debug.log'); define('WP_DEBUG_DISPLAY', true); define('DISABLE_WP_CRON', true); define('AUTOMATIC_UPDATER_DISABLED', true); define('WP_HTTP_BLOCK_EXTERNAL', true);" \
+        -e WORDPRESS_CONFIG_EXTRA="define('WP_DEBUG_LOG', '/tmp/wp-debug.log'); define('WP_DEBUG_DISPLAY', ! isset(\$_GET['rest_route'])); define('DISABLE_WP_CRON', true); define('AUTOMATIC_UPDATER_DISABLED', true); define('WP_HTTP_BLOCK_EXTERNAL', true);" \
         "$image" >/dev/null
     docker cp "$WPDIR/." $P-wp:/var/www/html/
     docker start $P-wp >/dev/null
@@ -150,14 +160,21 @@ run_mode() { # label stock|vanilla|scrambled, image, scramble(true|false)
 
     nonce=$(curl -fsS -c "$jar" -b "$jar" "$BASE/wp-admin/admin-ajax.php?action=rest-nonce")
     [[ "$nonce" =~ ^[[:alnum:]]+$ ]] || { echo "FAIL[$label]: empty/invalid REST nonce" >&2; return 1; }
+    make_store_public "$label" "$BASE" "$jar" "$nonce" "$o"
     code=$(curl -sS -c "$jar" -b "$jar" -o "$o/product.json" -w '%{http_code}' \
         -H "X-WP-Nonce: $nonce" -H 'Content-Type: application/json' \
         -d '{"name":"Fuzz Widget","type":"simple","regular_price":"9.99","status":"publish"}' \
         "$BASE/?rest_route=/wc/v3/products")
     [ "$code" = 201 ] || { echo "FAIL[$label]: Woo product creation HTTP $code" >&2; cat "$o/product.json" >&2; return 1; }
-    pid=$(jq -er 'select(.name == "Fuzz Widget" and .type == "simple" and .regular_price == "9.99") | .id | select(type == "number" and . > 0)' "$o/product.json")
+    pid=$(jq -er 'select(.name == "Fuzz Widget" and .type == "simple" and .regular_price == "9.99" and .status == "publish" and .catalog_visibility == "visible" and .stock_status == "instock") | .id | select(type == "number" and . > 0)' "$o/product.json")
     [[ "$pid" =~ ^[1-9][0-9]*$ ]] || { echo "FAIL[$label]: invalid Woo product ID '$pid'" >&2; return 1; }
     printf '%s\n' "$pid" > "$o/product-id.txt"
+
+    # A valid admin REST create response is not sufficient evidence that the
+    # product is publicly discoverable. Wait (bounded) for both the public
+    # Store API and shop to expose it, retaining every attempt and the final
+    # JSON/HTML response whether this gate succeeds or fails.
+    wait_for_public_catalog "$label" "$BASE" "$pid" "$o" 15 2
 
     : > "$o/pages.tsv"
     while read -r url; do
@@ -172,20 +189,23 @@ run_mode() { # label stock|vanilla|scrambled, image, scramble(true|false)
 
         # Representative POSITIVE page/REST/business assertions. Identical error
         # pages, blank bodies, or matching titles alone cannot satisfy these.
+        # ?post_type=product is the positive catalog route with plain permalinks;
+        # ?pagename=shop remains exercised and compared below but can be only a
+        # generic WP-page template without the product collection.
         case "$url" in
             /) require_body "$label" "$url" 200 "$f" '<title>Fuzz WP' 'Hello world!' ;;
             '/?p=1') require_body "$label" "$url" 200 "$f" 'Hello world!' 'Welcome to WordPress\. This is your first post\.' ;;
             '/?rest_route=/wp/v2/posts') require_json "$label" "$url" 200 "$f" 'length > 0 and (.[0].title.rendered == "Hello world!") and (.[0].content.rendered | contains("Welcome to WordPress"))' ;;
-            '/?pagename=shop') require_body "$label" "$url" 200 "$f" 'Fuzz Widget' '9\.99' ;;
+            '/?post_type=product') require_body "$label" "$url" 200 "$f" 'Fuzz Widget' '9\.99' ;;
             "/?p=$pid") require_body "$label" "$url" 200 "$f" 'Fuzz Widget' '9\.99' ;;
             "/?add-to-cart=$pid") require_body "$label" "$url" 200 "$f" 'Fuzz Widget' ;;
             '/?pagename=cart') require_body "$label" "$url" 200 "$f" 'Fuzz Widget' ;;
-            '/?rest_route=/wc/v3/system_status') require_json "$label" "$url" 200 "$f" '.environment and .database and .environment.version | length > 0' ;;
+            '/?rest_route=/wc/v3/system_status') require_json "$label" "$url" 200 "$f" '.environment and .database and ((.environment.version | length) > 0)' ;;
             '/?rest_route=/wp/v2/plugins') require_json "$label" "$url" 200 "$f" '[.[] | select(.status == "active")] | length == 6' ;;
-            '/?rest_route=/wp/v2/users/me') require_json "$label" "$url" 200 "$f" '.slug == "admin" and (.roles | index("administrator"))' ;;
-            '/?rest_route=/wc/store/v1/products') require_json "$label" "$url" 200 "$f" --argjson pid "$pid" 'any(.[]; .id == $pid and .name == "Fuzz Widget" and (.prices.price | tonumber) == 999)' ;;
-            '/?rest_route=/wc/store/v1/cart') require_json "$label" "$url" 200 "$f" --argjson pid "$pid" 'any(.items[]; .id == $pid and .name == "Fuzz Widget" and .quantity >= 1)' ;;
-            '/?rest_route=/wc/v3/products') require_json "$label" "$url" 200 "$f" --argjson pid "$pid" 'any(.[]; .id == $pid and .name == "Fuzz Widget" and .regular_price == "9.99")' ;;
+            '/?rest_route=/wp/v2/users/me&context=edit') require_json "$label" "$url" 200 "$f" '.slug == "admin" and (.roles | index("administrator"))' ;;
+            '/?rest_route=/wc/store/v1/products') require_json "$label" "$url" 200 "$f" 'any(.[]; .id == $pid and .name == "Fuzz Widget" and (.prices.price | tonumber) == 999)' --argjson pid "$pid" ;;
+            '/?rest_route=/wc/store/v1/cart') require_json "$label" "$url" 200 "$f" 'any(.items[]; .id == $pid and .name == "Fuzz Widget" and .quantity >= 1)' --argjson pid "$pid" ;;
+            '/?rest_route=/wc/v3/products') require_json "$label" "$url" 200 "$f" 'any(.[]; .id == $pid and .name == "Fuzz Widget" and .regular_price == "9.99")' --argjson pid "$pid" ;;
             '/wp-admin/') require_body "$label" "$url" 200 "$f" '<title>Dashboard' 'id="wpadminbar"' ;;
             '/wp-admin/plugins.php') require_body "$label" "$url" 200 "$f" 'WooCommerce' 'Yoast SEO' 'Contact Form 7' ;;
             "/wp-admin/post.php?post=$pid&action=edit") require_body "$label" "$url" 200 "$f" 'Fuzz Widget' ;;
@@ -204,7 +224,7 @@ run_mode() { # label stock|vanilla|scrambled, image, scramble(true|false)
 /?pagename=cart
 /?rest_route=/wc/v3/system_status
 /?rest_route=/wp/v2/plugins
-/?rest_route=/wp/v2/users/me
+/?rest_route=/wp/v2/users/me&context=edit
 /?pagename=checkout
 /?pagename=my-account
 /?rest_route=/wc/store/v1/products
@@ -244,7 +264,12 @@ run_mode() { # label stock|vanilla|scrambled, image, scramble(true|false)
 /wp-admin/customize.php
 URLS
     [ "$(wc -l < "$o/pages.tsv")" -eq "$EXPECTED_URLS" ] || { echo "FAIL[$label]: exercised $(wc -l < "$o/pages.tsv") routes, expected $EXPECTED_URLS" >&2; return 1; }
-    [ "$(grep -c $'\tOK$' "$CURRENT_ASSERTIONS")" -ge 16 ] || { echo "FAIL[$label]: insufficient positive assertions" >&2; return 1; }
+    positive_count=$(grep -c $'\tOK$' "$CURRENT_ASSERTIONS" || true)
+    positive_route_count=$(awk -F'\t' '$3 == "OK" { print $1 }' "$CURRENT_ASSERTIONS" | sort -u | wc -l | tr -d ' ')
+    [ "$positive_count" -eq "$EXPECTED_POSITIVE_ASSERTIONS" ] && [ "$positive_route_count" -eq "$EXPECTED_POSITIVE_ASSERTIONS" ] || {
+        echo "FAIL[$label]: got $positive_count positive assertions over $positive_route_count unique routes, expected exactly $EXPECTED_POSITIVE_ASSERTIONS" >&2
+        return 1
+    }
     rm -f "$jar"
     docker exec $P-wp sh -c 'cat /tmp/wp-debug.log 2>/dev/null || true' > "$o/debug.log"
     docker logs $P-wp > "$o/container.log" 2>&1
@@ -288,13 +313,13 @@ echo "== scrambled PHP fatal/parse errors in logs: $n =="
 [ "$n" = 0 ] || bad=1
 
 for mode in stock vanilla scrambled; do
-    for artifact in install.html login.html activate.tsv active.txt active-dirs.txt product.json product-id.txt pages.tsv assertions.tsv errors.txt debug.log container.log; do
+    for artifact in install.html login.html activate.tsv active.txt active-dirs.txt product.json product-id.txt store-visibility-update.json store-visibility.json catalog-readiness.tsv catalog-product.json catalog-shop.html pages.tsv assertions.tsv errors.txt debug.log container.log; do
         [ -f "$OUT/$mode/$artifact" ] || { echo "FAIL: required result artifact $OUT/$mode/$artifact missing"; bad=1; }
     done
 done
 {
     printf 'plugins\t6\nurls_per_mode\t%s\nmodes\tstock,vanilla,scrambled\n' "$EXPECTED_URLS"
-    printf 'positive_assertions_per_mode_minimum\t16\n'
+    printf 'positive_assertions_per_mode_exact\t%s\n' "$EXPECTED_POSITIVE_ASSERTIONS"
     printf 'result\t%s\n' "$([ "$bad" = 0 ] && echo clean || echo failed)"
 } > "$OUT/summary.txt"
 [ "$bad" = 0 ] && echo "RESULT: three-way plugin differential clean (6 plugins, $EXPECTED_URLS URLs/mode, stock + EE vanilla + scrambled)" || echo "RESULT: plugin differential FAILED"
